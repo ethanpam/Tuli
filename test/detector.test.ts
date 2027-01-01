@@ -15,6 +15,11 @@ test("finds link domains", () => {
     "discord.com",
     "evil.ru",
   ]);
+  assert.deepEqual(
+    linkDomains("(https://discord.com), **https://discord.com** ||https://discord.com|| https://discord.com."),
+    Array(4).fill("discord.com"),
+    "punctuation around a link isn't part of it",
+  );
 });
 
 test("spots fake Discord and Steam domains but not the real ones", () => {
@@ -22,10 +27,15 @@ test("spots fake Discord and Steam domains but not the real ones", () => {
     "dlscord.gift",
     "disc0rd-nitro.com",
     "discorcl.com",
+    "disclrd.com",
+    "discorn.com",
     "discord-gifts.ru",
     "steamcommunlty.com",
     "stearncommunity.ru",
     "discordnitro.click",
+    "dicsord.gift", // swapped letters
+    "dіscord.com", // a Cyrillic і
+    "discord.com@evil.ru", // really goes to evil.ru
   ]) {
     assert.ok(isLookalikeDomain(fake), fake);
   }
@@ -40,6 +50,12 @@ test("spots fake Discord and Steam domains but not the real ones", () => {
     "iastate.edu",
     "youtube.com",
     "docs.google.com",
+    "discogs.com",
+    "disboard.org",
+    "discord.js.org",
+    "discordpy.readthedocs.io",
+    "1234567.discordsays.com", // voice channel activities
+    "discordmerch.com",
   ]) {
     assert.ok(!isLookalikeDomain(real), real);
   }
@@ -49,6 +65,27 @@ test("blocks the usual scams", () => {
   assert.equal(check("Free nitro for everyone! https://dlscord.gift/abc")?.action, "block");
   assert.equal(check("Steam is giving a free gift card https://example.com/claim")?.action, "block");
   assert.equal(check("@everyone check this out https://example.com")?.action, "block");
+  assert.equal(check("FREE NITRO GIVEAWAY join discord.gg/abcdef")?.action, "block", "invites lead to scam servers");
+  assert.equal(
+    check("50$ gift [steamcommunity.com/gift/50](https://u.to/abc)")?.action,
+    "block",
+    "the link isn't what it says",
+  );
+});
+
+test("isn't fooled by tricks that hide where a link goes", () => {
+  for (const trick of [
+    "look https://discord.com;@evil.ru/gift", // opens evil.ru
+    "look https://discord.com\u200b.evil.ru/gift", // an invisible character
+    "look https://discord.com\u3002evil.ru/gift", // browsers read 。 as a dot
+    "look https://di\u0301scord.gift/abc", // an accent added as its own character
+    "look https://d\u0456s\u0441ord.gift/abc", // two Cyrillic letters
+    "look [https://google.com](https://dlscord.gift/abc)", // the real link is the second one
+    "free nitro https://evil.ru\\.discord.com", // browsers read \ as /, so this opens evil.ru
+    "free ni\u200btro https://example.com/claim",
+  ]) {
+    assert.equal(check(trick)?.action, "block", trick);
+  }
 });
 
 test("lets normal messages through", () => {
@@ -58,6 +95,14 @@ test("lets normal messages through", () => {
     "I got nitro for my birthday lol",
     "@everyone meeting at 6 in Howe Hall", // no link
     "selling my soul for a good grade",
+    "this game is free on Steam this weekend! https://store.steampowered.com/app/1234/",
+    "Steam is giving away a free copy https://www.pcgamer.com/free-game",
+    "is Discord (https://discord.com) down for anyone else?",
+    "here's a nitro gift for whoever's first https://discord.gift/abcdef",
+    "[discord.gg/asu](https://discord.com/invite/asu)",
+    "[https://discord.com](https://discord.com)",
+    "<https://discord.com>",
+    "https://discord.com\u200b", // an invisible character, often picked up when copying a link
   ]) {
     assert.equal(check(ok), null, ok);
   }
@@ -85,7 +130,7 @@ test("repeat tracker catches the same message in three channels within a minute"
     ["a", "a", "b", "c"],
     "every copy is returned so all can be deleted",
   );
-  assert.equal(post("d", 4_000), null, "each burst is reported once");
+  assert.equal(post("d", 4_000)?.length, 5, "copies that arrive later count too, so they can be deleted");
 
   const slow = new RepeatTracker(60_000, 3);
   slow.record("g", "u", { channelId: "a", messageId: "1", key: "text:hello there", at: 0 });

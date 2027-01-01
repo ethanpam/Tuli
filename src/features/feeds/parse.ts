@@ -22,6 +22,7 @@ const parser = new XMLParser({
   attributeNamePrefix: "@_",
   textNodeName: "#text",
   htmlEntities: true,
+  parseTagValue: false, // keep "1.10" as written, instead of turning it into the number 1.1
   isArray: (name) => ["item", "entry", "link", "enclosure", "media:content", "media:thumbnail"].includes(name),
 });
 
@@ -60,7 +61,7 @@ function decodeEntities(value: string): string {
   return value.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (match, entity: string) => {
     if (entity[0] === "#") {
       const code = entity[1]?.toLowerCase() === "x" ? parseInt(entity.slice(2), 16) : parseInt(entity.slice(1), 10);
-      return Number.isFinite(code) ? String.fromCodePoint(code) : match;
+      return code <= 0x10ffff ? String.fromCodePoint(code) : match; // past that there are no characters
     }
     return ENTITIES[entity.toLowerCase()] ?? match;
   });
@@ -81,7 +82,8 @@ export function htmlToText(html: string): string {
 }
 
 function firstImage(html: string): string | null {
-  return /<img[^>]+src=["']([^"']+)["']/i.exec(html)?.[1] ?? null;
+  const src = /<img[^>]+src=["']([^"']+)["']/i.exec(html)?.[1];
+  return src ? decodeEntities(src) : null;
 }
 
 function dateOf(...values: unknown[]): number | null {

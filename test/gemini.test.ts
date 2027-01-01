@@ -62,6 +62,7 @@ test("API errors become friendly kinds", async () => {
     [429, "Resource exhausted", "rate-limit"],
     [400, "API key not valid", "auth"],
     [403, "Permission denied", "auth"],
+    [404, "models/gemini-old is not found", "model"],
     [503, "Overloaded", "unavailable"],
     [400, "Something else", "other"],
   ] as const;

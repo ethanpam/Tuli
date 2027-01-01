@@ -122,6 +122,7 @@ test("a bare mention still gets a hello, and replies to Tuli's posts aren't chat
     const post = world.post("general", world.tuli, { embeds: [{ title: "Question of the Day #1" }] });
     await say(world, alex, "general", "my answer is pizza", { replyTo: post });
     assert.equal(gemini.requests.length, 0);
+    assert.equal(tuliReplies(world).length, 2, "just the hello and the post");
   } finally {
     gemini.restore();
   }
@@ -174,8 +175,37 @@ test("when Gemini is busy, Tuli says so like a person instead of erroring", asyn
   }
 });
 
+test("when Google retires the model, members get a friendly answer and staff are told why", async () => {
+  const { world, guildId, alex } = setUp();
+  world.addChannel({ id: "officers", name: "officers" });
+  setSetting(guildId, "logChannelId", "officers");
+  const gemini = fakeGemini({ status: 404, message: "models/gemini-old is not found" });
+  const logError = console.error;
+  console.error = () => {};
+  try {
+    await say(world, alex, "general", "<@tuli> hello?");
+    assert.match(tuliReplies(world)[0] ?? "", /officers need to check my settings/);
+    assert.match(world.latest("officers").embeds[0]?.description ?? "", /GEMINI_MODEL/);
+  } finally {
+    console.error = logError;
+    gemini.restore();
+  }
+});
+
+test("/admin ai test fits in one message, however long the question and answer are", async () => {
+  const { world, staff } = setUp();
+  const gemini = fakeGemini([{ text: "word ".repeat(600) }]);
+  try {
+    await world.command(staff, "general", "admin ai test", { message: "x".repeat(1000) });
+    const content = tuliReplies(world)[0] ?? "";
+    assert.ok(content.includes("word word") && content.length <= 2000, `${content.length} characters`);
+  } finally {
+    gemini.restore();
+  }
+});
+
 test("staff set what Tuli knows and its personality with pop-up forms", async () => {
-  const { world, guildId, staff } = setUp();
+  const { world, guildId, alex, staff } = setUp();
   await world.command(staff, "general", "admin ai about");
   assert.equal((world.modals.at(-1) as { custom_id: string }).custom_id, "ai-about");
   await world.submitModal(staff, "general", "ai-about", { text: "  ASU meets every other Thursday.  " });
@@ -185,4 +215,12 @@ test("staff set what Tuli knows and its personality with pop-up forms", async ()
   assert.equal(getSetting(guildId, "aiPersonality"), "You're a grumpy bunny.");
   await world.submitModal(staff, "general", "ai-personality", { text: "" });
   assert.equal(getSetting(guildId, "aiPersonality"), undefined, "an empty form goes back to the default");
+
+  await world.submitModal(alex, "general", "ai-about", { text: "hacked" });
+  assert.match(
+    world.latest("general").embeds[0]?.description ?? "",
+    /Only staff/,
+    "others are told why it didn't save",
+  );
+  assert.equal(getSetting(guildId, "aiAbout"), "ASU meets every other Thursday.");
 });

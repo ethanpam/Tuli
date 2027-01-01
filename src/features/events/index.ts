@@ -24,10 +24,19 @@ function eventLines(event: Event): string {
   return lines.join("\n");
 }
 
+/** The soonest events, as many as fit in one embed (4,096 characters). */
 function eventsEmbed(events: Event[]): EmbedBuilder {
+  let list = "";
+  for (const lines of events.map(eventLines)) {
+    if (list.length + lines.length > 4000) {
+      list += "\n\n-# …and more after that";
+      break;
+    }
+    list += `${list && "\n\n"}${lines}`;
+  }
   return embed()
     .setTitle("📅 Upcoming events")
-    .setDescription(events.map(eventLines).join("\n\n"))
+    .setDescription(list)
     .setFooter({ text: "Times are shown in your own timezone" });
 }
 

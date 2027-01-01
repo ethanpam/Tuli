@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fetchFeed } from "../src/features/feeds/index.js";
+import { DiscordAPIError } from "discord.js";
+import { checkFeed, fetchFeed, itemEmbed } from "../src/features/feeds/index.js";
 import { FeedError, htmlToText, parseFeed } from "../src/features/feeds/parse.js";
 import { addFeed, keywordList, markSeen, matchesKeywords, removeFeed, unseen } from "../src/features/feeds/store.js";
+import { World } from "./support/fake-discord.js";
 
 // Shaped like https://www.news.iastate.edu/rss.xml and a WordPress feed.
 const rss = `<?xml version="1.0" encoding="utf-8"?>
@@ -88,6 +90,22 @@ test("rejects things that aren't feeds", () => {
 
 test("htmlToText decodes entities", () => {
   assert.equal(htmlToText("Tom &amp; Jerry&#8217;s &#x1F600; &nbsp;<br>line"), "Tom & Jerry’s 😀 \nline");
+  assert.equal(htmlToText("hi &#99999999999; there"), "hi &#99999999999; there", "nonsense codes are left alone");
+});
+
+test("odd titles and links still make a post Discord accepts", () => {
+  const [item] = parseFeed(`<rss><channel><title>T</title><item><title>1.10</title><link>/story/1</link>
+    <description><![CDATA[<img src="https://img.example/a.jpg?w=300&amp;sig=x">]]></description></item></channel></rss>`).items;
+  const feed = { title: "News", url: "https://news.example/rss.xml" };
+  const post = itemEmbed(feed, item!).toJSON();
+  assert.equal(post.title, "1.10", "not turned into the number 1.1");
+  assert.equal(post.url, "https://news.example/story/1");
+  assert.equal(post.image?.url, "https://img.example/a.jpg?w=300&sig=x");
+
+  for (const link of ["http://exa mple.com/a b", "javascript:alert(1)", `https://x.example/${"y".repeat(2100)}`]) {
+    const broken = itemEmbed(feed, { ...item!, link, imageUrl: link }).toJSON(); // throws if Discord wouldn't take it
+    assert.deepEqual([broken.url, broken.image], [undefined, undefined], link.slice(0, 40));
+  }
 });
 
 test("only public http(s) feeds are allowed", async () => {
@@ -114,6 +132,42 @@ test("remembers which posts were shared, per feed", () => {
   removeFeed("f1", feed.id);
   const again = addFeed("f1", { channelId: "c", url: "https://example.com/rss", title: "Example", keywords: "" });
   assert.deepEqual(unseen(again.id, ["a"]), ["a"], "a removed feed's history is gone");
+});
+
+test("a check posts the newest items oldest first, skips one Discord refuses, and never repeats", async () => {
+  const world = new World({ id: "tuli", name: "Tuli", color: "", avatar: "", bot: true }, "Test", []);
+  world.addChannel({ id: "news", name: "news" });
+  const channel = world.guild.channels.cache.get("news") as { send(payload: unknown): Promise<unknown> };
+  const send = channel.send;
+  channel.send = async (payload) => {
+    if (JSON.stringify(payload).includes("News 4"))
+      throw new DiscordAPIError({ code: 50035, message: "Invalid Form Body" }, 50035, 400, "POST", "", {});
+    return send(payload);
+  };
+  const feed = addFeed(world.guild.id, { channelId: "news", url: "https://x.example/rss", title: "X", keywords: "" });
+  const titles = () => world.messages.map((m) => m.embeds[0]?.title);
+  const realFetch = globalThis.fetch;
+  const logError = console.error;
+  console.error = () => {};
+  // No dates, and newest first like real feeds.
+  const items = [7, 6, 5, 4, 3, 2, 1].map((n) => `<item><title>News ${n}</title></item>`).join("");
+  globalThis.fetch = async () => new Response(`<rss><channel><title>X</title>${items}</channel></rss>`);
+  try {
+    await checkFeed(world.guild as never, feed);
+    assert.deepEqual(titles(), ["News 3", "News 5", "News 6", "News 7"]);
+    await checkFeed(world.guild as never, feed);
+    assert.equal(world.messages.length, 4, "nothing is posted twice");
+  } finally {
+    globalThis.fetch = realFetch;
+    console.error = logError;
+  }
+});
+
+test("posts stay remembered for as long as they're in the feed", () => {
+  const feed = addFeed("f3", { channelId: "c", url: "https://example.com/slow", title: "Slow", keywords: "" });
+  const day = 24 * 60 * 60 * 1000;
+  for (const daysAgo of [100, 50, 0]) markSeen(feed.id, ["pinned"], Date.now() - daysAgo * day);
+  assert.deepEqual(unseen(feed.id, ["pinned"]), []);
 });
 
 test("old seen posts are forgotten after 90 days", () => {

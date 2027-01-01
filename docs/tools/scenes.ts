@@ -185,9 +185,9 @@ export async function buildScenes(tuliAvatar: string) {
   await world.click(alex, storefront, "shop-pick:0", [String(hint.id)]);
   shopFrames.push(
     { shot: shot("bot", 1, alex.id), delay: 1200 },
-    { shot: shot("bot", 1, alex.id, `shop-buy:${hint.id}:0`), delay: 1000 },
+    { shot: shot("bot", 1, alex.id, `shop-buy:${hint.id}:0:${hint.price}`), delay: 1000 },
   );
-  await world.click(alex, storefront, `shop-buy:${hint.id}:0`);
+  await world.click(alex, storefront, `shop-buy:${hint.id}:0:${hint.price}`);
   shopFrames.push({ shot: shot("bot", 1, alex.id), delay: 3200 });
   animations.push({ name: "shop", frames: shopFrames });
   shots.shopOrder = shot("staff-log", 1);

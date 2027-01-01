@@ -55,6 +55,9 @@ const selectByStatus = db.prepare(
 const selectCountByStatus = db.prepare(
   "SELECT COUNT(*) AS count FROM questions WHERE guild_id = $guildId AND status = $status",
 );
+const selectSuggestionCount = db.prepare(
+  "SELECT COUNT(*) AS count FROM questions WHERE guild_id = $guildId AND added_by_id = $userId AND status = 'suggested'",
+);
 const selectOldestQueued = db.prepare(
   "SELECT * FROM questions WHERE guild_id = $guildId AND status = 'queued' ORDER BY id LIMIT 1",
 );
@@ -148,6 +151,11 @@ export function listByStatus(guildId: string, status: Question["status"], limit:
 
 export function countByStatus(guildId: string, status: Question["status"]): number {
   return (selectCountByStatus.get({ guildId, status }) as { count: number }).count;
+}
+
+/** How many of someone's suggestions staff haven't reviewed yet. */
+export function countSuggestionsBy(guildId: string, userId: string): number {
+  return (selectSuggestionCount.get({ guildId, userId }) as { count: number }).count;
 }
 
 /** Takes the oldest queued question and numbers it, ready to post. */

@@ -329,6 +329,7 @@ export class World {
     const channel = this.channels.get(channelId);
     return {
       id: channelId,
+      client: this.client,
       name: channel?.name ?? channelId,
       toString: () => `<#${channelId}>`,
       isTextBased: () => true,
@@ -388,6 +389,7 @@ export class World {
       inGuild: () => true,
       mentions: this.mentions(record),
       edit: async (payload: unknown) => this.apply(record, payload),
+      delete: async () => void (record.deleted = true),
       reply: async (payload: unknown) =>
         this.message(this.post(record.channelId, this.tuli, payload, { replyTo: record.id })),
       react: async (emoji: string) => void record.reactions.push(emoji),
@@ -413,13 +415,16 @@ export class World {
     }
     const roles = new Collection<string, unknown>();
     for (const [, id] of text.matchAll(/<@&([\w-]+)>/g)) roles.set(id!, this.roleCache.get(id!));
+    const typed = new Set(users.keys());
     const replied = record.replyTo ? this.messages.find((m) => m.id === record.replyTo) : undefined;
+    if (replied) users.set(replied.author.id, this.user(replied.author));
     return {
       users,
       members,
       roles,
       repliedUser: replied ? this.user(replied.author) : null,
-      has: (target: { id: string }) => users.has(target.id),
+      has: (target: { id: string }, { ignoreRepliedUser = false } = {}) =>
+        (ignoreRepliedUser ? typed : users).has(target.id),
     };
   }
 
@@ -506,10 +511,15 @@ export class World {
           { ...privacy(payload), usedCommand },
         );
       },
+      async deferUpdate() {
+        interaction.deferred = true;
+      },
       async editReply(payload: unknown) {
         if (reply) {
           reply.content = undefined;
           world.apply(reply, payload);
+        } else if (extra.target) {
+          world.apply(extra.target, payload); // after deferUpdate, the reply is the message that was clicked
         }
       },
       async showModal(modal: unknown) {
