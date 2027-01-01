@@ -17,9 +17,11 @@ export type NewEvent = Pick<Event, "title" | "starts_at" | "location" | "descrip
 const insertEvent = db.prepare(`
   INSERT INTO events (guild_id, title, starts_at, location, description, link, created_by, created_at)
   VALUES ($guildId, $title, $starts_at, $location, $description, $link, $created_by, $now) RETURNING *`);
-const selectUpcoming = db.prepare(
-  "SELECT * FROM events WHERE guild_id = $guildId AND starts_at >= $from ORDER BY starts_at LIMIT $limit",
-);
+const selectUpcoming = db.prepare(`
+  SELECT * FROM events WHERE guild_id = $guildId AND starts_at >= $from AND NOT EXISTS (
+    SELECT 1 FROM events later
+    WHERE later.guild_id = $guildId AND later.starts_at > events.starts_at AND later.starts_at <= $now
+  ) ORDER BY starts_at LIMIT $limit`);
 const selectEvent = db.prepare("SELECT * FROM events WHERE guild_id = $guildId AND id = $id");
 const deleteEvent = db.prepare("DELETE FROM events WHERE guild_id = $guildId AND id = $id");
 const searchEvents = db.prepare(`
@@ -33,9 +35,12 @@ export function addEvent(guildId: string, event: NewEvent): Event {
   return insertEvent.get({ guildId, ...event, now: Date.now() }) as unknown as Event;
 }
 
-/** Events that haven't finished yet (started less than 3 hours ago, or later), soonest first. */
+/**
+ * Events that haven't finished yet, soonest first. Only one runs at a time, so an event is over
+ * 3 hours after it starts, or once the next one starts.
+ */
 export function upcomingEvents(guildId: string, limit = 10, now = Date.now()): Event[] {
-  return selectUpcoming.all({ guildId, from: now - STILL_HAPPENING_MS, limit }) as unknown as Event[];
+  return selectUpcoming.all({ guildId, now, from: now - STILL_HAPPENING_MS, limit }) as unknown as Event[];
 }
 
 export function getEvent(guildId: string, id: number): Event | undefined {
