@@ -33,20 +33,155 @@ function setUp() {
 const text = (message: ChatMessage) =>
   message.embeds.map((e) => [e.description, ...(e.fields ?? []).map((f) => f.value)].join("\n")).join("\n");
 
-test("a hacked account posting everywhere is cleaned up completely, with one report and one DM", async () => {
+const buttons = (message: ChatMessage) =>
+  (message.components as { components: { label: string; custom_id: string }[] }[]).flatMap((row) => row.components);
+
+async function clickButton(world: World, who: Person, message: ChatMessage, label: string) {
+  const button = buttons(message).find((b) => b.label === label);
+  assert.ok(button, `there's a ${label} button`);
+  await world.click(who, message, button.custom_id);
+}
+
+const ONE_DAY = 24 * 60 * 60 * 1000;
+
+test("a hacked account posting everywhere is cleaned up, with one report that names every channel and one DM", async () => {
+  const channels = ["general", "random", "memes", "help", "music"];
   for (const scam of ["free nitro https://dlscord.gift/abc", "join my crypto casino, easy money!!"]) {
-    const { world, alex, reports } = setUp();
-    const copies = await Promise.all(
-      ["general", "random", "memes", "help", "music"].map((channel) => world.say(alex, channel, scam)),
-    );
-    assert.deepEqual(
-      copies.map((copy) => !!copy.deleted),
-      Array(5).fill(true),
-      `every copy of "${scam}" is deleted`,
-    );
-    assert.equal(reports().length, 1);
-    assert.equal(world.messages.filter((m) => m.channelId === "dm-alex").length, 1);
+    for (const allAtOnce of [true, false]) {
+      const { world, alex, reports } = setUp();
+      const copies: ChatMessage[] = [];
+      const post = async (channel: string) => void copies.push(await world.say(alex, channel, scam));
+      if (allAtOnce) await Promise.all(channels.map(post));
+      else for (const channel of channels) await post(channel);
+
+      assert.ok(
+        copies.every((copy) => copy.deleted),
+        `every copy of "${scam}" is deleted`,
+      );
+      assert.equal(reports().length, 1);
+      assert.equal(world.messages.filter((m) => m.channelId === "dm-alex").length, 1);
+      const where = reports()[0]?.embeds[0]?.fields?.find((f) => f.name === "Where")?.value ?? "";
+      assert.deepEqual(where.match(/<#\w+>/g)?.sort(), channels.map((id) => `<#${id}>`).sort());
+      assert.match(where, /5 messages/);
+    }
   }
+});
+
+test("staff see who was timed out, what they posted, where and why, and nobody is kicked until staff confirm it", async () => {
+  const { world, staff, alex, reports } = setUp();
+  await world.say(alex, "general", "free nitro https://dlscord.gift/abc");
+  assert.deepEqual(world.timeouts, [{ id: "alex", ms: ONE_DAY }]);
+  const [report] = reports();
+  assert.ok(report, "staff got a report");
+  for (const part of [
+    "<@alex>",
+    "free nitro https://dlscord.gift/abc",
+    "<#general>",
+    "fake Discord/Steam site (dlscord.gift)",
+  ])
+    assert.ok(text(report).includes(part), `the report has ${part}`);
+  assert.deepEqual(
+    buttons(report).map((button) => button.label),
+    ["Kick", "Remove timeout", "Dismiss"],
+  );
+
+  await clickButton(world, alex, report, "Kick");
+  assert.match(text(world.latest("officers")), /don't have permission/);
+  await clickButton(world, staff, report, "Kick");
+  assert.deepEqual(world.kicked, [], "pressing Kick only asks");
+  await clickButton(world, staff, world.latest("officers"), "Yes, kick them");
+  assert.deepEqual(world.kicked, ["alex"]);
+  assert.match(text(report), /Kicked by <@staff>/);
+  assert.equal(report.components.length, 0, "the buttons are gone");
+});
+
+test("staff can dismiss a case, which leaves the timeout, or remove the timeout", async () => {
+  for (const [button, outcome, after] of [
+    ["Dismiss", /Dismissed by <@staff>/, []],
+    ["Remove timeout", /Timeout removed by <@staff>/, [{ id: "alex", ms: null }]],
+  ] as const) {
+    const { world, staff, alex, reports } = setUp();
+    await world.say(alex, "general", "free nitro https://dlscord.gift/abc");
+    const [report] = reports();
+    assert.ok(report, "staff got a report");
+    await clickButton(world, staff, report, button);
+    assert.match(text(report), outcome);
+    assert.equal(report.components.length, 0, "the buttons are gone");
+    assert.deepEqual(world.timeouts, [{ id: "alex", ms: ONE_DAY }, ...after]);
+    assert.deepEqual(world.kicked, []);
+  }
+});
+
+test("once staff have handled a case, the person's next scam is a new one", async () => {
+  const { world, staff, alex, reports } = setUp();
+  await world.say(alex, "general", "free nitro https://dlscord.gift/abc");
+  await clickButton(world, staff, reports()[0]!, "Remove timeout");
+  await world.say(alex, "random", "free nitro https://dlscord.gift/abc");
+  assert.equal(reports().length, 2);
+  assert.deepEqual(
+    world.timeouts.map(({ ms }) => ms),
+    [ONE_DAY, null, ONE_DAY],
+  );
+});
+
+test("if someone can't be kicked, staff are told why and the case stays open", async () => {
+  const { world, staff, alex, reports } = setUp();
+  await world.say(alex, "general", "free nitro https://dlscord.gift/abc");
+  const [report] = reports();
+  assert.ok(report, "staff got a report");
+  world.guild.members.kick = async () => {
+    throw new Error("Missing Permissions");
+  };
+  await clickButton(world, staff, report, "Kick");
+  await clickButton(world, staff, world.latest("officers"), "Yes, kick them");
+  assert.match(text(world.latest("officers")), /couldn't kick them.*Kick Members/);
+  assert.doesNotMatch(text(report), /Kicked/);
+  assert.equal(buttons(report).length, 3, "the buttons are still there");
+});
+
+test("staff can see the picture from a scam that's only a picture, even if Tuli can't attach files there", async (t) => {
+  t.mock.method(console, "error", () => {});
+  for (const canAttach of [true, false]) {
+    const { world, alex, reports } = setUp();
+    // Like Discord, where a message's pictures are gone once it's deleted.
+    t.mock.method(globalThis, "fetch", async (url: string) => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      const gone = world.messages.some((m) => m.deleted && m.files?.some((file) => file.url === url));
+      return gone ? new Response("Not found", { status: 404 }) : new Response("the picture");
+    });
+    const officers = world.guild.channels.cache.get("officers") as { send(payload: ChatMessage): Promise<unknown> };
+    const { send } = officers;
+    officers.send = async (payload) => {
+      if (payload.files?.length && !canAttach) throw new Error("Missing Permissions");
+      return send(payload);
+    };
+    const post = (channel: string) => {
+      const url = `https://cdn.discordapp.com/${channel}/casino.png`;
+      return world.say(alex, channel, "", {
+        files: [{ name: "casino.png", url, size: 11, contentType: "image/png" }],
+      });
+    };
+    await Promise.all(["general", "random", "memes", "help", "music"].map(post));
+    const [report] = reports();
+    assert.ok(report, "staff got a report");
+    assert.match(text(report), /casino\.png/);
+    assert.deepEqual(
+      (report.files ?? []).map((file) => file.name),
+      canAttach ? ["SPOILER_casino.png"] : [],
+      "the picture is blurred",
+    );
+  }
+});
+
+test("a scam in more channels than a report can list is still reported", async () => {
+  const { world, alex, reports } = setUp();
+  const channels = Array.from({ length: 60 }, (_, i) => String(1_000_000_000_000_000_000n + BigInt(i)));
+  for (const id of channels) world.addChannel({ id, name: id });
+  await Promise.all(channels.map((id) => world.say(alex, id, "free nitro https://dlscord.gift/abc")));
+  const [report] = reports();
+  assert.ok(report, "staff got a report");
+  assert.match(text(report), /and 20 more/);
+  assert.match(text(report), /60 messages/);
 });
 
 test("a long suspicious post is still flagged, and staff can act on it", async () => {
