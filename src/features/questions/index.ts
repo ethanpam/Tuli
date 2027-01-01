@@ -33,6 +33,7 @@ import {
   claimNextQuestion,
   closeQuestion,
   countByStatus,
+  countSuggestionsBy,
   findWaitingDuplicate,
   getQuestion,
   latestPosted,
@@ -53,6 +54,7 @@ const MAX_QUESTION_LENGTH = 300;
 const MAX_CHOICE_LENGTH = 100;
 const CHECK_EVERY_MS = 30_000;
 const LOW_QUEUE_WARNING = 2;
+const MAX_WAITING_SUGGESTIONS = 3;
 const LETTERS = ["A", "B", "C", "D", "E"];
 const LETTER_EMOJI = ["🇦", "🇧", "🇨", "🇩", "🇪"];
 
@@ -336,6 +338,14 @@ const questionCommand: SlashCommand = {
     }
     if (findWaitingDuplicate(guild.id, text)) {
       await replyNotice(interaction, "info", "Someone already suggested that one. Great minds!");
+      return;
+    }
+    if (countSuggestionsBy(guild.id, interaction.user.id) >= MAX_WAITING_SUGGESTIONS) {
+      await replyNotice(
+        interaction,
+        "info",
+        `You already have ${MAX_WAITING_SUGGESTIONS} suggestions waiting for staff. Try again once they've looked at one.`,
+      );
       return;
     }
     const suggestion = addQuestion(guild.id, text, interaction.user.id, "suggested");

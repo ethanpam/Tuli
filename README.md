@@ -176,7 +176,7 @@ Mention Tuli and just talk. It knows about your group and what's coming up, and 
 >
 > - With a free Gemini key, Google uses what people send Tuli, and Tuli's replies, to improve its products, and human reviewers may read them.
 > - Google's terms require users to be 18 or older, and don't allow apps likely to be used by people under 18. Don't turn chat on if your server may have members under 18.
-> - Let your members know. Tuli mentions Google in `/tuli`, and it only sends Google the messages people address to it, never general chat.
+> - Let your members know. Tuli mentions Google in `/tuli`. It sends Google what people say to it, with their display names, plus the messages above in the same reply chain. So if Alex replies to Sam's message and mentions Tuli, Sam's message is sent too. It also sends what it looks up to answer, like the leaderboard or a saved quote. It never sends the rest of the chat.
 
 **Limits:** to stay within the free tier, each person can message Tuli once every 5 seconds (extra messages get a ⏳), and each server gets up to 400 replies a day. Google's own limits for your key are shown in [AI Studio](https://aistudio.google.com). When Gemini is busy, Tuli says so instead of breaking. The default model is `gemini-3.5-flash-lite`; set `GEMINI_MODEL` in `.env` to use another, such as `gemini-3.8-flash`.
 
@@ -340,7 +340,7 @@ The right answer stays hidden until then, so nobody can pass it around.
 > [!TIP]
 > **Trivia night at a GBM:** queue your questions ahead of time. During the meeting, run `/admin questions post-now` to show the next one. Give people a minute, then run `/admin questions close` to reveal the answer. Repeat for each round.
 
-Members can suggest questions with `/question suggest`. Suggestions arrive in your staff channel with **Add to queue** / **Reject** buttons. If Tuli was offline when a question was due, it posts once when it's back, not once per missed day, and it warns staff when the queue is almost empty.
+Members can suggest questions with `/question suggest` (up to 3 waiting per person). Suggestions arrive in your staff channel with **Add to queue** / **Reject** buttons. If Tuli was offline when a question was due, it posts once when it's back, not once per missed day, and it warns staff when the queue is almost empty.
 
 ```mermaid
 stateDiagram-v2
@@ -374,6 +374,7 @@ flowchart LR
 **Known scams**, which Tuli deletes right away:
 
 - links to fake Discord or Steam sites (`dlscord.gift`, `steamcommunlty.com`...)
+- links that say Discord or Steam but go somewhere else, like `[steamcommunity.com/gift](https://...)`
 - "free Nitro" or Steam gift bait with a link
 - `@everyone` with a link, from someone who can't ping everyone
 - the same message posted in 3+ channels within a minute, which is how hacked accounts spread
@@ -406,17 +407,16 @@ Tuli follows websites' RSS feeds and posts new items in a channel. It's good for
 
 ```text
 /admin feeds add url:https://www.news.iastate.edu/rss.xml channel:#campus-news
-/admin feeds add url:https://www.career.iastate.edu/feed/ channel:#opportunities keywords:internship, scholarship, research, hiring
+/admin feeds add url:https://news.engineering.iastate.edu/feed/ channel:#opportunities keywords:internship, scholarship, research, hiring
 ```
 
-| Feed                    | Link                                        |
-| ----------------------- | ------------------------------------------- |
-| ISU News                | `https://www.news.iastate.edu/rss.xml`      |
-| Inside Iowa State       | `https://www.inside.iastate.edu/rss.xml`    |
-| Iowa State Daily        | `https://iowastatedaily.com/feed/`          |
-| Career Services         | `https://www.career.iastate.edu/feed/`      |
-| College of Engineering  | `https://www.engineering.iastate.edu/feed/` |
-| Liberal Arts & Sciences | `https://www.las.iastate.edu/feed/`         |
+| Feed                    | Link                                         |
+| ----------------------- | -------------------------------------------- |
+| ISU News                | `https://www.news.iastate.edu/rss.xml`       |
+| Inside Iowa State       | `https://www.inside.iastate.edu/rss.xml`     |
+| Iowa State Daily        | `https://iowastatedaily.com/feed/`           |
+| Engineering News        | `https://news.engineering.iastate.edu/feed/` |
+| Liberal Arts & Sciences | `https://www.las.iastate.edu/feed/`          |
 
 Tuli checks every 10 minutes and posts at most 5 items at a time. When you add a feed, only posts from then on are shared, so the channel isn't flooded with old news. Use `/admin feeds preview` to see how a feed's posts will look. If a feed breaks, your staff channel hears about it once. Other sites: WordPress sites usually have a feed at `/feed/`, and Drupal sites at `/rss.xml`.
 
@@ -487,9 +487,11 @@ Tuli is only online while it's running. On a laptop, that stops when the laptop 
 ```sh
 git clone https://github.com/ethanpam/Tuli.git && cd Tuli
 npm ci --omit=dev
-cp .env.example .env                       # paste your token
-npx pm2 start npm --name tuli -- start     # keeps it running, restarts it if it crashes
-npx pm2 save && npx pm2 startup            # starts it again after a reboot
+cp .env.example .env                  # then open .env and paste your token
+npm install -g pm2
+pm2 start npm --name tuli -- start    # keeps it running, restarts it if it crashes
+pm2 startup                           # prints a command: copy it, paste it and run it
+pm2 save                              # now Tuli starts again after a reboot
 ```
 
 **A hosting service** (Railway, Fly.io, Render...):
@@ -501,7 +503,7 @@ npx pm2 save && npx pm2 startup            # starts it again after a reboot
 > [!WARNING]
 > Without persistent storage, every redeploy wipes all points, quotes and levels. And run only **one** copy of Tuli at a time, or it will answer everything twice.
 
-**Backups:** all of Tuli's data is in one file (`data/tuli.db` unless you set `DATABASE_PATH`). Stop Tuli, copy the file, and start it again.
+**Backups, or moving to another computer:** all of Tuli's data is in the `data` folder (or wherever `DATABASE_PATH` points). Stop Tuli, copy the **whole folder**, and start it again. Don't copy only `tuli.db`: until Tuli is stopped, its newest data is in the `tuli.db-wal` file next to it.
 
 ---
 
@@ -529,9 +531,9 @@ Tuli is running without scam detection. Go to the [Developer Portal](https://dis
 </details>
 
 <details>
-<summary><b>"An invalid token was provided"</b></summary>
+<summary><b>"An invalid token was provided" or "Discord disconnected Tuli for good"</b></summary>
 
-The token in `.env` is wrong or was reset. Get a new one from the **Bot** tab (**Reset Token**) and paste it after `DISCORD_TOKEN=`, with no quotes or spaces.
+The token in `.env` is wrong or was reset. Get a new one from the **Bot** tab (**Reset Token**), paste it after `DISCORD_TOKEN=` with no quotes or spaces, and start Tuli again.
 
 </details>
 

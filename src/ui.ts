@@ -50,8 +50,11 @@ export async function replyNotice(
   extraEmbeds: EmbedBuilder[] = [],
 ): Promise<void> {
   const embeds = [notice(kind, text), ...extraEmbeds];
-  if (interaction.deferred && !interaction.replied) await interaction.editReply({ embeds, components: [] });
-  else if (interaction.replied) await interaction.followUp({ embeds, flags: MessageFlags.Ephemeral });
+  // On a button that was deferred, editReply would overwrite the message the button is on.
+  if (interaction.deferred && !interaction.replied && !interaction.isMessageComponent())
+    await interaction.editReply({ embeds, components: [] });
+  else if (interaction.deferred || interaction.replied)
+    await interaction.followUp({ embeds, flags: MessageFlags.Ephemeral });
   else await interaction.reply({ embeds, flags: MessageFlags.Ephemeral });
 }
 
@@ -84,7 +87,8 @@ export function oneLine(text: string): string {
 }
 
 export function truncate(text: string, max: number): string {
-  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+  // An emoji is two characters long here, so don't leave half of one at the end.
+  return text.length > max ? `${text.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/, "")}…` : text;
 }
 
 /** progressBar(0.5, 10) → "▰▰▰▰▰▱▱▱▱▱" */

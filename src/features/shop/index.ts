@@ -143,7 +143,7 @@ function itemView(member: GuildMember, item: ShopItem, page: number): Interactio
   if (problem) details.addFields({ name: "Can't buy yet", value: problem });
 
   const buy = button(
-    `shop-buy:${item.id}:${page}`,
+    `shop-buy:${item.id}:${page}:${item.price}`,
     `Buy for ${formatPoints(item.price)}`,
     ButtonStyle.Success,
   ).setDisabled(problem !== null);
@@ -204,6 +204,80 @@ async function dmMember(guild: Guild, userId: string, text: string) {
   await member?.send({ embeds: [notice("info", text)] }).catch(() => {});
 }
 
+// ─── Buying ──────────────────────────────────────────────────────────────────
+
+/** Members with a purchase still going through, so clicking Buy twice doesn't charge twice. */
+const buying = new Set<string>();
+
+/** Buys an item at the price on the button, and returns the receipt (or what went wrong) to show. */
+async function buyItem(
+  member: GuildMember,
+  itemId: number,
+  page: number,
+  shownPrice: number,
+): Promise<InteractionUpdateOptions> {
+  const { guild } = member;
+  const failed = (text: string) => ({ embeds: [notice("error", text)], components: [backRow(page)] });
+
+  const item = getItem(guild.id, itemId);
+  if (!item) return failed("That item isn't in the shop anymore.");
+  if (item.role_id && member.roles.cache.has(item.role_id)) return failed("You already have this role.");
+  if (item.price !== shownPrice) {
+    const { embeds = [], components } = itemView(member, item, page);
+    return { embeds: [notice("warning", "The price just changed. Here it is now:"), ...embeds], components };
+  }
+
+  let order: Order;
+  try {
+    order = purchase(guild.id, member.id, member.displayName, item.id);
+  } catch (error) {
+    if (error instanceof NotEnoughPointsError) return failed(`You only have ${formatPoints(error.balance)}.`);
+    if (error instanceof ShopError) return failed(error.message);
+    throw error;
+  }
+
+  let next: string;
+  if (item.role_id) {
+    const problem = await giveRole(member, item.role_id, `Bought ${item.name} in the shop`);
+    if (problem) {
+      refundOrder(guild.id, order.id, member.client.user.id);
+      const told = await sendStaffLog(guild, {
+        embeds: [
+          notice(
+            "warning",
+            `${member} tried to buy **${escapeMarkdown(item.name)}** but Tuli couldn't give the role, so they were refunded. ${problem}`,
+          ),
+        ],
+      });
+      return failed(
+        `Tuli couldn't give you that role, so your points were refunded. ${told ? "Staff have been told." : "Let a staff member know."}`,
+      );
+    }
+    await sendStaffLog(guild, {
+      embeds: [
+        notice(
+          "info",
+          `${member} bought **${escapeMarkdown(item.name)}** for ${formatPoints(item.price)} and got <@&${item.role_id}>.`,
+        ),
+      ],
+    });
+    next = `You now have <@&${item.role_id}>.`;
+  } else {
+    const told = await sendStaffLog(guild, {
+      content: "New shop order",
+      embeds: [orderEmbed(order)],
+      components: orderButtons(order),
+    });
+    next = `${told ? "Staff have been notified and will deliver it soon." : "Let a staff member know so they can deliver it."} Your order number is **#${order.id}**.`;
+  }
+
+  const receipt = notice(
+    "success",
+    `You bought **${escapeMarkdown(item.name)}** for ${formatPoints(item.price)}.\n${next}`,
+  ).setFooter({ text: `Balance: ${getBalance(guild.id, member.id).toLocaleString("en-US")} points` });
+  return { embeds: [receipt], components: [backRow(page)] };
+}
+
 // ─── Commands and components ─────────────────────────────────────────────────
 
 const shopCommand: SlashCommand = {
@@ -247,80 +321,19 @@ const shopComponents: ComponentHandler[] = [
   },
   {
     prefix: "shop-buy",
-    async execute(interaction, [itemId = "0", pageArg = "0"]) {
-      const { member, guild } = interaction;
-      const page = Number(pageArg);
-      const fail = (text: string) =>
-        interaction.update({ embeds: [notice("error", text)], components: [backRow(page)] });
-
-      const item = getItem(guild.id, Number(itemId));
-      if (!item) {
-        await fail("That item isn't in the shop anymore.");
+    async execute(interaction, [itemId = "0", page = "0", price = "0"]) {
+      const buyer = `${interaction.guildId}:${interaction.user.id}`;
+      if (buying.has(buyer)) {
+        await interaction.deferUpdate(); // nothing to do: their first click shows the receipt
         return;
       }
-      if (item.role_id && member.roles.cache.has(item.role_id)) {
-        await fail("You already have this role.");
-        return;
-      }
-
-      let order: Order;
+      buying.add(buyer);
       try {
-        order = purchase(guild.id, member.id, member.displayName, item.id);
-      } catch (error) {
-        if (error instanceof NotEnoughPointsError) {
-          await fail(`You only have ${formatPoints(error.balance)}.`);
-          return;
-        }
-        if (error instanceof ShopError) {
-          await fail(error.message);
-          return;
-        }
-        throw error;
+        await interaction.deferUpdate(); // giving a role can take longer than the 3 seconds Discord waits
+        await interaction.editReply(await buyItem(interaction.member, Number(itemId), Number(page), Number(price)));
+      } finally {
+        buying.delete(buyer);
       }
-
-      if (item.role_id) {
-        const problem = await giveRole(member, item.role_id, `Bought ${item.name} in the shop`);
-        if (problem) {
-          refundOrder(guild.id, order.id, interaction.client.user.id);
-          await sendStaffLog(guild, {
-            embeds: [
-              notice(
-                "warning",
-                `${member} tried to buy **${escapeMarkdown(item.name)}** but Tuli couldn't give the role, so they were refunded. ${problem}`,
-              ),
-            ],
-          });
-          await fail("Tuli couldn't give you that role, so your points were refunded. Staff have been told.");
-          return;
-        }
-        await sendStaffLog(guild, {
-          embeds: [
-            notice(
-              "info",
-              `${member} bought **${escapeMarkdown(item.name)}** for ${formatPoints(item.price)} and got <@&${item.role_id}>.`,
-            ),
-          ],
-        });
-      } else {
-        await sendStaffLog(guild, {
-          content: "New shop order",
-          embeds: [orderEmbed(order)],
-          components: orderButtons(order),
-        });
-      }
-
-      const next = item.role_id
-        ? `You now have <@&${item.role_id}>.`
-        : getSetting(guild.id, "logChannelId")
-          ? `Staff have been notified and will deliver it soon. Your order number is **#${order.id}**.`
-          : `Let a staff member know so they can deliver it. Your order number is **#${order.id}**.`;
-      const receipt = notice(
-        "success",
-        `You bought **${escapeMarkdown(item.name)}** for ${formatPoints(item.price)}.\n${next}`,
-      ).setFooter({
-        text: `Balance: ${getBalance(guild.id, member.id).toLocaleString("en-US")} points`,
-      });
-      await interaction.update({ embeds: [receipt], components: [backRow(page)] });
     },
   },
   {

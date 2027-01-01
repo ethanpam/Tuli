@@ -35,7 +35,7 @@ export interface Tools {
   run(name: string, args: Record<string, unknown>): Promise<Record<string, unknown>>;
 }
 
-export type GeminiErrorKind = "rate-limit" | "auth" | "blocked" | "unavailable" | "other";
+export type GeminiErrorKind = "rate-limit" | "auth" | "model" | "blocked" | "unavailable" | "other";
 
 export class GeminiError extends Error {
   constructor(
@@ -60,6 +60,7 @@ export function geminiConfig(): GeminiConfig | null {
 function errorKind(status: number, message: string): GeminiErrorKind {
   if (status === 429) return "rate-limit";
   if (status === 401 || status === 403 || /api key/i.test(message)) return "auth";
+  if (status === 404) return "model"; // Google retires models after a year or so
   if (status >= 500) return "unavailable";
   return "other";
 }

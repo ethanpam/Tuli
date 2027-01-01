@@ -1,5 +1,6 @@
 import {
   ChannelType,
+  DiscordAPIError,
   escapeMarkdown,
   MessageFlags,
   PermissionFlagsBits,
@@ -79,15 +80,21 @@ export async function fetchFeed(input: string): Promise<ParsedFeed> {
   return parseFeed(xml);
 }
 
+/** A post's link as Discord accepts it, or null. Feeds sometimes have relative, broken or endless links. */
+function embedLink(link: string | null, feedUrl: string): string | null {
+  const url = link ? URL.parse(link, feedUrl) : null;
+  return url && /^https?:$/.test(url.protocol) && url.href.length <= 2048 ? url.href : null;
+}
+
 /** How one feed post looks when Tuli shares it. */
 export function itemEmbed(feed: Pick<Feed, "title" | "url">, item: FeedItem) {
   const post = embed()
     .setAuthor({ name: truncate(feed.title, 256) })
     .setTitle(truncate(item.title, 256))
     .setDescription(item.summary ? truncate(item.summary, 350) : null)
-    .setFooter({ text: new URL(feed.url).hostname.replace(/^www\./, "") });
-  if (item.link?.startsWith("http")) post.setURL(item.link);
-  if (item.imageUrl?.startsWith("http")) post.setImage(item.imageUrl);
+    .setFooter({ text: new URL(feed.url).hostname.replace(/^www\./, "") })
+    .setURL(embedLink(item.link, feed.url))
+    .setImage(embedLink(item.imageUrl, feed.url));
   if (item.publishedAt) post.setTimestamp(item.publishedAt);
   return post;
 }
@@ -108,7 +115,7 @@ async function reportProblem(guild: Guild, feed: Feed, problem: string) {
 }
 
 /** Fetches one feed and shares any posts that are new since the last check. */
-async function checkFeed(guild: Guild, feed: Feed): Promise<void> {
+export async function checkFeed(guild: Guild, feed: Feed): Promise<void> {
   const channel = feedChannel(guild, feed);
   if (!channel) return reportProblem(guild, feed, "Its channel was deleted. Remove it and add it again.");
 
@@ -119,15 +126,12 @@ async function checkFeed(guild: Guild, feed: Feed): Promise<void> {
     return reportProblem(guild, feed, error instanceof FeedError ? error.message : "Something went wrong reading it.");
   }
 
-  const fresh = new Set(
-    unseen(
-      feed.id,
-      parsed.items.map((item) => item.key),
-    ),
-  );
-  // Oldest first, and at most a few per check so a busy feed can't flood the channel.
+  const seen = new Set(parsed.items.map((item) => item.key));
+  const fresh = new Set(unseen(feed.id, [...seen]));
+  // Oldest first (feeds list the newest first), and at most a few per check so a busy feed can't flood the channel.
   const toPost = parsed.items
     .filter((item) => fresh.has(item.key) && matchesKeywords(feed, item.title, item.summary))
+    .reverse()
     .sort((a, b) => (a.publishedAt ?? 0) - (b.publishedAt ?? 0))
     .slice(-MAX_POSTS_PER_CHECK);
 
@@ -135,15 +139,17 @@ async function checkFeed(guild: Guild, feed: Feed): Promise<void> {
     try {
       await channel.send({ embeds: [itemEmbed(feed, item)] });
     } catch (error) {
-      console.error(`Couldn't post the ${feed.title} feed in ${guild.name}:`, error);
+      console.error(`Couldn't post "${item.title}" from the ${feed.title} feed in ${guild.name}:`, error);
+      // Discord didn't like something in this one post. Skip it, so it can't hold up the rest.
+      if (error instanceof DiscordAPIError && error.status === 400) continue;
       // Leave the unposted items unseen so they're tried again next time.
-      for (const unposted of toPost.slice(index)) fresh.delete(unposted.key);
-      markSeen(feed.id, [...fresh]);
+      for (const unposted of toPost.slice(index)) seen.delete(unposted.key);
+      markSeen(feed.id, [...seen]);
       return reportProblem(guild, feed, `Tuli couldn't post in ${channel}. Check its permissions there.`);
     }
   }
   // Everything else in the feed now counts as seen, including posts skipped by keywords.
-  markSeen(feed.id, [...fresh]);
+  markSeen(feed.id, [...seen]);
   recordCheck(feed.id, null);
 }
 

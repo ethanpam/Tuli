@@ -24,9 +24,9 @@ const selectAllFeeds = db.prepare("SELECT * FROM feeds ORDER BY id");
 const deleteFeed = db.prepare("DELETE FROM feeds WHERE guild_id = $guildId AND id = $id");
 const deleteFeedItems = db.prepare("DELETE FROM feed_items WHERE feed_id = $feedId");
 const updateCheck = db.prepare("UPDATE feeds SET last_checked_at = $now, last_error = $error WHERE id = $id");
-const insertSeen = db.prepare(
-  "INSERT OR IGNORE INTO feed_items (feed_id, item_key, seen_at) VALUES ($feedId, $key, $now)",
-);
+const upsertSeen = db.prepare(`
+  INSERT INTO feed_items (feed_id, item_key, seen_at) VALUES ($feedId, $key, $now)
+  ON CONFLICT (feed_id, item_key) DO UPDATE SET seen_at = excluded.seen_at`);
 const selectSeen = db.prepare("SELECT 1 FROM feed_items WHERE feed_id = $feedId AND item_key = $key");
 const pruneSeenRows = db.prepare("DELETE FROM feed_items WHERE feed_id = $feedId AND seen_at < $before");
 
@@ -71,10 +71,13 @@ export function unseen(feedId: number, keys: string[]): string[] {
   return keys.filter((key) => !selectSeen.get({ feedId, key }));
 }
 
-/** Remembers posts so they're never shared twice, and forgets ones from long ago. */
+/**
+ * Remembers posts so they're never shared twice, and forgets ones that left the feed long ago.
+ * Pass every post that's in the feed now, not just new ones, or old ones would be forgotten and shared again.
+ */
 export function markSeen(feedId: number, keys: string[], now = Date.now()): void {
   transaction(() => {
-    for (const key of keys) insertSeen.run({ feedId, key, now });
+    for (const key of keys) upsertSeen.run({ feedId, key, now });
     pruneSeenRows.run({ feedId, before: now - SEEN_RETENTION_MS });
   });
 }

@@ -44,6 +44,17 @@ function createClient(readMessages: boolean): Client {
   client.on(Events.InteractionCreate, (interaction) => router.handleInteraction(interaction));
   client.on(Events.MessageCreate, (message) => router.handleMessage(message));
   client.on(Events.Error, (error) => console.error("Discord client error:", error));
+  // Only happens when Discord won't let Tuli back in; it reconnects from ordinary dropouts by itself.
+  client.on(Events.ShardDisconnect, ({ code }) => {
+    if (code === GatewayCloseCodes.DisallowedIntents && readMessages) {
+      void runWithoutReadingMessages();
+      return;
+    }
+    console.error(
+      `Discord disconnected Tuli for good (${code}: ${GatewayCloseCodes[code]}). If the bot token was reset, put the new one in .env. Then start Tuli again.`,
+    );
+    process.exit(1); // stop, rather than look like it's running while it's offline
+  });
   return client;
 }
 
@@ -64,17 +75,18 @@ async function runWithoutReadingMessages() {
   await client.login(token);
 }
 
-client.on(Events.ShardDisconnect, (event) => {
-  if (event.code === GatewayCloseCodes.DisallowedIntents) void runWithoutReadingMessages();
-});
-
+let stopping = false;
 async function shutDown() {
-  await client.destroy();
+  // Told to stop twice (`npm run dev` does that on Ctrl+C)? Skip the goodbye to Discord, but still close the database.
+  if (!stopping) {
+    stopping = true;
+    await client.destroy();
+  }
   db.close();
   process.exit(0);
 }
-process.once("SIGINT", shutDown);
-process.once("SIGTERM", shutDown);
+// Ctrl+C, the host stopping Tuli, and the terminal window being closed.
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, shutDown);
 
 try {
   await client.login(token);

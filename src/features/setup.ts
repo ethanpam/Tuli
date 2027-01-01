@@ -8,6 +8,7 @@ import {
   PermissionFlagsBits,
   type Client,
   type Guild,
+  type GuildBasedChannel,
   type PermissionsString,
 } from "discord.js";
 import { getSetting, getTimezone, setSetting } from "../settings.js";
@@ -39,6 +40,20 @@ function permissionName(permission: string): string {
   return permission.replace(/([a-z])([A-Z])/g, "$1 $2");
 }
 
+function canPost(channel: GuildBasedChannel): boolean {
+  const needed = [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.EmbedLinks];
+  return !!channel.permissionsFor(channel.client.user)?.has(needed);
+}
+
+/** The staff log channel, with a warning if alerts can't reach it. */
+function staffLogStatus(guild: Guild): string {
+  const channelId = getSetting(guild.id, "logChannelId");
+  if (!channelId) return "Not set";
+  const channel = guild.channels.cache.get(channelId);
+  if (!channel) return "⚠️ Deleted. Pick a new one with `/admin setup log-channel`.";
+  return canPost(channel) ? `${channel}` : `⚠️ Tuli can't post in ${channel}.`;
+}
+
 /** Lines saying which permissions Tuli is missing in a server, and what breaks without them. */
 function missingPermissions(guild: Guild, features: Feature[]): string[] {
   const me = guild.members.me;
@@ -60,10 +75,9 @@ export function createSetupFeature(allFeatures: () => Feature[]): Feature {
     },
 
     describeSettings(guild) {
-      const logChannelId = getSetting(guild.id, "logChannelId");
       const timezone = getTimezone(guild.id);
       return [
-        { name: "📋 Staff log", value: logChannelId ? `<#${logChannelId}>` : "Not set", inline: true },
+        { name: "📋 Staff log", value: staffLogStatus(guild), inline: true },
         { name: "🕒 Timezone", value: `${timezone}\n(${localTime(timezone)} there now)`, inline: true },
       ];
     },
@@ -136,14 +150,7 @@ export function createSetupFeature(allFeatures: () => Feature[]): Feature {
 
           case "log-channel": {
             const channel = interaction.options.getChannel("channel", true, [ChannelType.GuildText]);
-            const canPost = channel
-              .permissionsFor(interaction.client.user)
-              ?.has([
-                PermissionFlagsBits.ViewChannel,
-                PermissionFlagsBits.SendMessages,
-                PermissionFlagsBits.EmbedLinks,
-              ]);
-            if (!canPost) {
+            if (!canPost(channel)) {
               await replyNotice(
                 interaction,
                 "error",

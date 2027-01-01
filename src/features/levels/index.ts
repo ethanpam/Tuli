@@ -262,6 +262,7 @@ const levelsAdmin: AdminGroup = {
           await replyNotice(interaction, "error", "Bots don't have levels.");
           return;
         }
+        await interaction.deferReply({ flags: MessageFlags.Ephemeral }); // handing out several roles can take a while
         const member = interaction.options.getMember("member");
         setLevel(guildId, user.id, member?.displayName ?? user.displayName, level);
         const problems: string[] = [];

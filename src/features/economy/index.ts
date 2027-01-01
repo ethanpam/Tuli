@@ -12,7 +12,17 @@ import { getTimezone } from "../../settings.js";
 import { sendStaffLog } from "../../staff-log.js";
 import { localDate, nextOccurrence, previousDate } from "../../time.js";
 import type { AdminGroup, Feature, SlashCommand } from "../../types.js";
-import { Colors, commandMention, embed, formatNumber, formatPoints, notice, plural, replyNotice } from "../../ui.js";
+import {
+  Colors,
+  commandMention,
+  embed,
+  formatNumber,
+  formatPoints,
+  notice,
+  plural,
+  replyNotice,
+  truncate,
+} from "../../ui.js";
 import type { Board } from "../leaderboard.js";
 import {
   changePoints,
@@ -201,8 +211,10 @@ const pointsCommand: SlashCommand = {
         const history = embed(Colors.gold)
           .setTitle("🧾 Your points history")
           .setDescription(
-            `Balance: **${formatPoints(getBalance(guildId, interaction.user.id))}**\n\n` +
-              (lines.join("\n") || "No points activity yet."),
+            truncate(
+              `Balance: **${formatPoints(getBalance(guildId, interaction.user.id))}**\n\n${lines.join("\n") || "No points activity yet."}`,
+              4096,
+            ),
           )
           .setFooter({ text: `Your last ${HISTORY_LENGTH} changes · ${EARN_HINT}` });
         await interaction.reply({ embeds: [history], flags: MessageFlags.Ephemeral });
@@ -331,7 +343,10 @@ const pointsAdmin: AdminGroup = {
         const history = embed(Colors.gold)
           .setTitle(`🧾 ${name}'s points history`)
           .setDescription(
-            `Balance: **${formatPoints(getBalance(guildId, user.id))}**\n\n${lines.join("\n") || "No points activity yet."}`,
+            truncate(
+              `Balance: **${formatPoints(getBalance(guildId, user.id))}**\n\n${lines.join("\n") || "No points activity yet."}`,
+              4096,
+            ),
           );
         await interaction.reply({ embeds: [history], flags: MessageFlags.Ephemeral });
         return;

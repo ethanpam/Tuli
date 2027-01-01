@@ -82,7 +82,7 @@ export const helpFeature: Feature = {
               truncate(
                 [
                   chatting
-                    ? "Click a command to use it, or mention @Tuli to chat (reply to keep the conversation going).\n-# Chatting uses Google Gemini, so what you say to Tuli is sent to Google."
+                    ? "Click a command to use it, or mention @Tuli to chat (reply to keep the conversation going).\n-# Chatting uses Google Gemini, so what you say to Tuli, and any messages you're replying to, are sent to Google."
                     : "Click a command to use it. You can also mention @Tuli to say hi.",
                   "",
                   ...everyone,

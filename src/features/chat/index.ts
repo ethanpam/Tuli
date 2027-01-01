@@ -27,6 +27,7 @@ const DAILY_LIMIT = 400;
 const HISTORY_LENGTH = 10;
 const MAX_REPLY = 1_900;
 const KEY_URL = "https://aistudio.google.com/apikey";
+const MODELS_URL = "https://ai.google.dev/gemini-api/docs/models";
 
 // ─── When is someone talking to Tuli? ────────────────────────────────────────
 
@@ -34,9 +35,16 @@ function tuliRoleId(message: Message<true>): string | undefined {
   return message.guild.members.me?.roles.botRole?.id;
 }
 
-function mentionsTuli(message: Message<true>): boolean {
+/**
+ * Whether someone wrote @Tuli. @everyone doesn't count, and neither does replying to one of
+ * Tuli's posts (which pings it too), so answering a question or cheering a level-up isn't chat.
+ */
+export function mentionsTuli(message: Message<true>): boolean {
+  const options = { ignoreEveryone: true, ignoreRoles: true, ignoreRepliedUser: true };
+  if (message.mentions.has(message.client.user, options)) return true;
+  // Typing @Tuli can autocomplete to Tuli's auto-created role instead of the user.
   const roleId = tuliRoleId(message);
-  return message.mentions.users.has(message.client.user.id) || (!!roleId && message.mentions.roles.has(roleId));
+  return !!roleId && message.mentions.roles.has(roleId);
 }
 
 /** The message as plain text for the model: Tuli's mention removed, other mentions turned into names. */
@@ -142,12 +150,19 @@ const FRIENDLY_ERRORS: Record<GeminiError["kind"], string> = {
   unavailable: "ugh, I'm having trouble thinking right now. try me again in a bit?",
   blocked: "hmm, I'd rather not go there. ask me something else?",
   auth: "I can't chat right now. the officers need to check my settings!",
+  model: "I can't chat right now. the officers need to check my settings!",
   other: "sorry, I lost my train of thought. can you say that again?",
+};
+
+/** Problems that won't go away until staff do something, and what to tell them. */
+const STAFF_ALERTS: Partial<Record<GeminiError["kind"], string>> = {
+  auth: `Gemini rejected Tuli's API key, so chatting is broken. Check GEMINI_API_KEY in .env (${KEY_URL}) and restart Tuli.`,
+  model: `Google doesn't offer the Gemini model Tuli uses anymore, so chatting is broken. Set GEMINI_MODEL in .env to a current one (${MODELS_URL}) and restart Tuli.`,
 };
 
 const cooldowns = new Map<string, number>();
 const usage = new Map<string, { day: string; count: number }>();
-let warnedAboutKey = false;
+let alertedStaff = false;
 const inFlight = new Set<Promise<void>>();
 
 /** Resolves once every reply Tuli is writing has been sent (for tests and screenshots). */
@@ -217,16 +232,10 @@ async function handleChat(message: Message<true>): Promise<void> {
   } catch (error) {
     const kind = error instanceof GeminiError ? error.kind : "other";
     console.error(`Chat failed in ${message.guild.name}:`, error);
-    if (kind === "auth" && !warnedAboutKey) {
-      warnedAboutKey = true;
-      await sendStaffLog(message.guild, {
-        embeds: [
-          notice(
-            "warning",
-            `Gemini rejected Tuli's API key, so chatting is broken. Check GEMINI_API_KEY in .env (${KEY_URL}) and restart Tuli.`,
-          ),
-        ],
-      });
+    const alert = STAFF_ALERTS[kind];
+    if (alert && !alertedStaff) {
+      alertedStaff = true;
+      await sendStaffLog(message.guild, { embeds: [notice("warning", alert)] });
     }
     text = FRIENDLY_ERRORS[kind];
   }
@@ -391,7 +400,8 @@ const aiAdmin: AdminGroup = {
           const text = await reply(config, interaction.member, [
             { role: "user", parts: [{ text: `${interaction.member.displayName}: ${said}` }] },
           ]);
-          await interaction.editReply({ content: `> ${said}\n${text}` });
+          // A full-length reply leaves about 100 of Discord's 2,000 characters for the quote.
+          await interaction.editReply({ content: `> ${truncate(said, 90)}\n${text}` });
         } catch (error) {
           const kind = error instanceof GeminiError ? error.kind : "other";
           await replyNotice(
@@ -410,7 +420,10 @@ const modals: ModalHandler[] = [
   {
     prefix: "ai-about",
     async execute(interaction) {
-      if (!interaction.memberPermissions.has(PermissionFlagsBits.ManageGuild)) return;
+      if (!interaction.memberPermissions.has(PermissionFlagsBits.ManageGuild)) {
+        await replyNotice(interaction, "error", "Only staff with Manage Server can change this.");
+        return;
+      }
       const text = interaction.fields.getTextInputValue("text").trim();
       setSetting(interaction.guildId, "aiAbout", text || undefined);
       await replyNotice(
@@ -423,7 +436,10 @@ const modals: ModalHandler[] = [
   {
     prefix: "ai-personality",
     async execute(interaction) {
-      if (!interaction.memberPermissions.has(PermissionFlagsBits.ManageGuild)) return;
+      if (!interaction.memberPermissions.has(PermissionFlagsBits.ManageGuild)) {
+        await replyNotice(interaction, "error", "Only staff with Manage Server can change this.");
+        return;
+      }
       const text = interaction.fields.getTextInputValue("text").trim();
       const custom = text && text !== DEFAULT_PERSONALITY ? text : undefined;
       setSetting(interaction.guildId, "aiPersonality", custom);

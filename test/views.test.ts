@@ -41,6 +41,8 @@ async function click(customId: string, values?: string[]): Promise<Payload> {
     isStringSelectMenu: () => values !== undefined,
     update: async (p: Payload) => void (payload = p),
     reply: async (p: Payload) => void (payload = p),
+    deferUpdate: async () => {},
+    editReply: async (p: Payload) => void (payload = p),
   };
   await handlers.get(prefix)!.execute(interaction as never, args);
   assert.ok(payload, `${customId} responded`);
@@ -94,8 +96,8 @@ test("shop screens render: empty, storefront, item, purchase, orders", async () 
   changePoints({ guildId: guild.id, userId: member.id, amount: 150, reason: "Test" });
   assert.match(json(await click("shop-pick:0", [String(hint.id)])), /Trivia hint/);
 
-  assert.match(json(await click(`shop-buy:${hint.id}:0`)), /You bought/);
-  assert.match(json(await click(`shop-buy:${hint.id}:0`)), /only have/, "second one is too expensive");
+  assert.match(json(await click(`shop-buy:${hint.id}:0:100`)), /You bought/);
+  assert.match(json(await click(`shop-buy:${hint.id}:0:100`)), /only have/, "second one is too expensive");
   assert.match(json(await click("shop-mine:0")), /Waiting for staff/);
 });
 

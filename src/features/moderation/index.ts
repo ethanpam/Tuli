@@ -34,6 +34,9 @@ const TIMEOUT_CHOICES = [
 ];
 
 const tracker = new RepeatTracker();
+/** When each person was last reported, so a scam blasted across channels makes one report and one DM. */
+const lastReported = new Map<string, number>();
+const SAME_BLAST_MS = 60_000;
 
 function durationLabel(minutes: number): string {
   return TIMEOUT_CHOICES.find((choice) => choice.value === minutes)?.name ?? plural(minutes, "minute");
@@ -43,9 +46,9 @@ function timeoutMinutes(guildId: string): number {
   return getSetting(guildId, "scamTimeoutMinutes") ?? DEFAULT_TIMEOUT_MINUTES;
 }
 
-/** Message text in a code block, safe from breaking out of it. */
+/** Message text in a code block, safe from breaking out of it. Leaves room in a field (1,024) for a link after it. */
 function quoted(content: string): string {
-  return content ? `\`\`\`\n${truncate(content.replaceAll("```", "`​``"), 1000)}\n\`\`\`` : "*(attachments only)*";
+  return content ? `\`\`\`\n${truncate(content.replaceAll("```", "`​``"), 900)}\n\`\`\`` : "*(attachments only)*";
 }
 
 function memberFields(member: GuildMember) {
@@ -84,7 +87,7 @@ async function warnHackedAccount(member: GuildMember, minutes: number, timedOut:
     .catch(() => {});
 }
 
-/** Deletes every copy of a scam, times the sender out, and reports it to staff. */
+/** Times out whoever sent a scam, deletes every copy, and reports it to staff. */
 async function blockScam(
   message: Message<true>,
   member: GuildMember,
@@ -92,6 +95,8 @@ async function blockScam(
   copies: { channelId: string; messageId: string }[],
 ) {
   const { guild } = message;
+  const minutes = timeoutMinutes(guild.id);
+  const timedOut = await timeOut(member, minutes, `Tuli: ${reasons[0]}`); // first, so they can't keep posting
   let deleted = 0;
   for (const copy of new Map(copies.map((c) => [c.messageId, c])).values()) {
     const channel = guild.channels.cache.get(copy.channelId);
@@ -101,8 +106,6 @@ async function blockScam(
       () => {},
     );
   }
-  const minutes = timeoutMinutes(guild.id);
-  const timedOut = await timeOut(member, minutes, `Tuli: ${reasons[0]}`);
   await warnHackedAccount(member, minutes, timedOut);
 
   const channels = [...new Set(copies.map((c) => `<#${c.channelId}>`))].join(" ");
@@ -159,7 +162,7 @@ async function flagForReview(message: Message<true>, member: GuildMember, reason
   await sendStaffLog(message.guild, { embeds: [report], components: [buttons] });
 }
 
-/** Adds a "Handled" line to a report and removes its buttons. */
+/** Adds a "Handled" line to a report and removes its buttons. Call deferUpdate() first. */
 async function closeReport(
   interaction: MessageComponentInteraction<"cached">,
   outcome: string,
@@ -175,7 +178,7 @@ async function closeReport(
     name: "Handled",
     value: `${outcome} by ${interaction.user}`,
   });
-  if (messageId === interaction.message.id) await interaction.update({ embeds: [updated], components: [] });
+  if (messageId === interaction.message.id) await interaction.editReply({ embeds: [updated], components: [] });
   else await message.edit({ embeds: [updated], components: [] });
 }
 
@@ -196,6 +199,8 @@ const reportButtons: ComponentHandler = {
       return;
     }
     const { guild } = interaction;
+    // Discord gives up on a click after 3 seconds, so answer it before the slow work ("ban" answers right away).
+    if (action !== "ban") await interaction.deferUpdate();
 
     switch (action) {
       case "ban": {
@@ -225,20 +230,29 @@ const reportButtons: ComponentHandler = {
             () => false,
           );
         if (!banned) {
-          await interaction.update({
+          await interaction.editReply({
             embeds: [notice("error", "Discord wouldn't let Tuli ban them. Tuli's role may be below theirs.")],
             components: [],
           });
           return;
         }
-        await interaction.update({ embeds: [notice("success", `Banned <@${userId}>.`)], components: [] });
+        await interaction.editReply({ embeds: [notice("success", `Banned <@${userId}>.`)], components: [] });
         if (reportId) await closeReport(interaction, "🔨 Banned", reportId);
         return;
       }
       case "untimeout": {
         const member = await guild.members.fetch(userId).catch(() => null);
-        await member?.timeout(null, `Timeout removed by ${interaction.user.username} via Tuli`).catch(() => {});
-        await closeReport(interaction, "✅ Timeout removed");
+        const removed = await member?.timeout(null, `Timeout removed by ${interaction.user.username} via Tuli`).then(
+          () => true,
+          () => false,
+        );
+        if (removed) await closeReport(interaction, "✅ Timeout removed");
+        else
+          await replyNotice(
+            interaction,
+            "error",
+            "Discord wouldn't let Tuli remove the timeout. They may have left the server, or Tuli's role may be below theirs.",
+          );
         return;
       }
       case "punish": {
@@ -314,6 +328,7 @@ const modCommand: SlashCommand = {
           await replyNotice(interaction, "error", "Bots can't be warned.");
           return;
         }
+        await interaction.deferReply({ flags: MessageFlags.Ephemeral }); // sending the DM can take a moment
         addWarning(guild.id, user.id, interaction.user.id, reason);
         const count = listWarnings(guild.id, user.id).length;
         const dm = await user
@@ -390,8 +405,16 @@ const modCommand: SlashCommand = {
         // Discord only bulk-deletes messages younger than two weeks.
         const deleted = await channel.bulkDelete(toDelete, true).then(
           (removed) => removed.size,
-          () => 0,
+          () => null,
         );
+        if (deleted === null) {
+          await replyNotice(
+            interaction,
+            "error",
+            `Discord wouldn't let Tuli delete messages here. Give it Manage Messages in ${channel}.`,
+          );
+          return;
+        }
         const skipped = toDelete.length - deleted;
         await replyNotice(
           interaction,
@@ -506,6 +529,12 @@ export const moderationFeature: Feature = {
       : null;
 
     if (burst || verdict?.action === "block") {
+      const who = `${message.guildId}:${member.id}`;
+      if (Date.now() - (lastReported.get(who) ?? 0) < SAME_BLAST_MS) {
+        await message.delete().catch(() => {});
+        return STOP;
+      }
+      lastReported.set(who, Date.now());
       const reasons = [...(verdict?.action === "block" ? verdict.reasons : [])];
       if (burst)
         reasons.push(
