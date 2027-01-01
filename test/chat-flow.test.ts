@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
 import { chatsSettled } from "../src/features/chat/index.js";
+import { DEFAULT_PERSONALITY } from "../src/features/chat/persona.js";
 import { getBalance } from "../src/features/economy/store.js";
 import { addEvent } from "../src/features/events/store.js";
 import { features } from "../src/features/index.js";
@@ -96,6 +97,163 @@ test("replying to Tuli keeps the conversation going, with what was said before",
   }
 });
 
+/** Just who said what, as Gemini was sent it. */
+const sent = (request: { contents: { role: string; parts: { text?: string }[] }[] } | undefined) =>
+  request?.contents.flatMap((turn) => turn.parts.map((part) => `${turn.role}: ${part.text}`));
+
+test("she remembers the conversation, even when nobody uses Discord's Reply button", async (t) => {
+  const { world, alex, sam } = setUp();
+  const gemini = fakeGemini([{ text: "seasons, no contest" }], [{ text: "the waffles!!" }], [{ text: "sam!! hi" }]);
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  try {
+    await say(world, alex, "general", "<@tuli> best dining hall?");
+    t.mock.timers.tick(60_000);
+    await say(world, alex, "general", "<@tuli> why though");
+    assert.deepEqual(sent(gemini.requests[1]), [
+      "user: Alex: best dining hall?",
+      "model: seasons, no contest",
+      "user: Alex: why though",
+    ]);
+    t.mock.timers.tick(60_000);
+    await say(world, sam, "general", "<@tuli> is alex right");
+    assert.deepEqual(sent(gemini.requests[2])?.slice(-3), [
+      "user: Alex: why though",
+      "model: the waffles!!",
+      "user: Sam: is alex right",
+    ]);
+  } finally {
+    gemini.restore();
+  }
+});
+
+test("what people say to each other never goes to Google, and neither do her posts", async (t) => {
+  const { world, alex, sam } = setUp();
+  const gemini = fakeGemini([{ text: "hi!!" }]);
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  try {
+    await say(world, sam, "general", "alex don't tell anyone but I failed chem");
+    const post = world.post("general", world.tuli, { embeds: [{ title: "Question of the Day #1" }] });
+    await say(world, sam, "general", "my answer is pizza", { replyTo: post });
+    await say(world, sam, "chat", "<@tuli> a question in another channel");
+    t.mock.timers.tick(60_000);
+    await say(world, alex, "general", "<@tuli> hello!");
+    assert.deepEqual(sent(gemini.requests.at(-1)), ["user: Alex: hello!"]);
+  } finally {
+    gemini.restore();
+  }
+});
+
+test("an old conversation is over, unless someone replies to it", async (t) => {
+  const { world, alex } = setUp();
+  const gemini = fakeGemini([{ text: "it's at 6!" }], [{ text: "good morning!!" }], [{ text: "yep, 6" }]);
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  try {
+    await say(world, alex, "general", "<@tuli> when's dinner?");
+    const answer = world.latest("general", (m) => m.author.id === "tuli");
+    t.mock.timers.tick(12 * 3_600_000);
+    await say(world, alex, "general", "<@tuli> morning");
+    assert.deepEqual(sent(gemini.requests[1]), ["user: Alex: morning"]);
+    t.mock.timers.tick(60_000);
+    await say(world, alex, "general", "is it still at 6?", { replyTo: answer });
+    assert.deepEqual(
+      sent(gemini.requests[2]),
+      [
+        "user: Alex: when's dinner?",
+        "model: it's at 6!",
+        "user: Alex: morning",
+        "model: good morning!!",
+        "user: Alex: is it still at 6?",
+      ],
+      "what they replied to comes back, in the order it happened",
+    );
+  } finally {
+    gemini.restore();
+  }
+});
+
+test("she only looks back so far in a long chat", async (t) => {
+  const { world, alex } = setUp();
+  const gemini = fakeGemini([{ text: "ok" }]);
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  try {
+    for (let i = 1; i <= 30; i++) {
+      await say(world, alex, "general", `<@tuli> message ${i}`);
+      t.mock.timers.tick(10_000);
+    }
+    const lines = sent(gemini.requests.at(-1)) ?? [];
+    assert.equal(lines.at(-1), "user: Alex: message 30");
+    assert.equal(lines.filter((line) => /message \d/.test(line)).length, 11, "her 10 latest answers, and this one");
+  } finally {
+    gemini.restore();
+  }
+});
+
+test("if Discord won't show her the channel's history, she still answers", async () => {
+  const { world, alex } = setUp();
+  const channel = world.channel.bind(world);
+  world.channel = (id) => ({
+    ...channel(id),
+    messages: { ...channel(id).messages, fetch: () => Promise.reject(new Error("Missing Access")) },
+  });
+  const gemini = fakeGemini([{ text: "hi!!" }]);
+  try {
+    await say(world, alex, "general", "<@tuli> hello!");
+    assert.deepEqual(tuliReplies(world), ["hi!!"]);
+  } finally {
+    gemini.restore();
+  }
+});
+
+test("she can say which channel is for what, but only the ones that person can see", async () => {
+  const { world, alex } = setUp();
+  world.addChannel({ id: "intros", name: "introductions", topic: "Say hi and tell us about you" });
+  world.addChannel({ id: "officers", name: "officers", topic: "Secret plans", staffOnly: true });
+  const gemini = fakeGemini(
+    [{ functionCall: { name: "server_channels", args: {} } }],
+    [{ text: "over in <#intros>!" }],
+  );
+  try {
+    await say(world, alex, "general", "<@tuli> where do I introduce myself?");
+    const result = JSON.stringify(gemini.requests[1]?.contents.at(-1)?.parts[0]?.functionResponse?.response);
+    assert.match(result, /<#intros>.*introductions.*Say hi and tell us about you/);
+    assert.doesNotMatch(result, /officers|Secret/);
+  } finally {
+    gemini.restore();
+  }
+});
+
+test("she doesn't repeat her little habits: an *action* or uwu rests for two replies", async (t) => {
+  const { world, alex } = setUp();
+  const replies = ["*binkies* hi!!", "**so** good uwu", "yep", "ok", "sure"];
+  const gemini = fakeGemini(...replies.map((text) => [{ text }]));
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  try {
+    for (const text of ["hi", "mochi?", "really?", "ok", "bye"]) {
+      await say(world, alex, "general", `<@tuli> ${text}`);
+      t.mock.timers.tick(10_000);
+    }
+    assert.deepEqual(
+      gemini.requests.map((request) => request.contents.at(-1)?.parts[1]?.text),
+      [
+        undefined,
+        "(No *actions* this time, unless they ask for one.)",
+        "(No *actions* and no uwu this time, unless they ask for one.)",
+        "(No uwu this time, unless they ask for one. You've already done *binkies*.)",
+        "(You've already done *binkies*.)",
+      ],
+    );
+  } finally {
+    gemini.restore();
+  }
+});
+
+test("her default personality fits in the form staff edit it in", async () => {
+  const { world, staff } = setUp();
+  await world.command(staff, "general", "admin ai personality");
+  assert.ok(JSON.stringify(world.modals.at(-1)).includes(JSON.stringify(DEFAULT_PERSONALITY).slice(1, -1)));
+  assert.ok(DEFAULT_PERSONALITY.length <= 3_800, `${DEFAULT_PERSONALITY.length} of Discord's 4,000 characters`);
+});
+
 test("Tuli uses its tools to do things for the person talking", async () => {
   const { world, guildId, alex } = setUp();
   const gemini = fakeGemini(
@@ -118,7 +276,7 @@ test("a bare mention still gets a hello, and replies to Tuli's posts aren't chat
   const gemini = fakeGemini([{ text: "should not be used" }]);
   try {
     await say(world, alex, "general", "<@tuli>");
-    assert.match(tuliReplies(world)[0] ?? "", /Alex! 👋 Ask me anything/);
+    assert.match(tuliReplies(world)[0] ?? "", /Alex! 👋 ask me anything/);
     const post = world.post("general", world.tuli, { embeds: [{ title: "Question of the Day #1" }] });
     await say(world, alex, "general", "my answer is pizza", { replyTo: post });
     assert.equal(gemini.requests.length, 0);
@@ -168,7 +326,7 @@ test("when Gemini is busy, Tuli says so like a person instead of erroring", asyn
   console.error = () => {};
   try {
     await say(world, alex, "general", "<@tuli> hello?");
-    assert.match(tuliReplies(world)[0] ?? "", /too many people talking to me/);
+    assert.match(tuliReplies(world)[0] ?? "", /too many people are talking to me/);
   } finally {
     console.error = logError;
     gemini.restore();
@@ -184,7 +342,7 @@ test("when Google retires the model, members get a friendly answer and staff are
   console.error = () => {};
   try {
     await say(world, alex, "general", "<@tuli> hello?");
-    assert.match(tuliReplies(world)[0] ?? "", /officers need to check my settings/);
+    assert.match(tuliReplies(world)[0] ?? "", /officer to check my settings/);
     assert.match(world.latest("officers").embeds[0]?.description ?? "", /GEMINI_MODEL/);
   } finally {
     console.error = logError;
