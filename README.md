@@ -14,7 +14,8 @@
 </p>
 
 <p align="center">
-  <img alt="Node 22+" src="https://img.shields.io/badge/node-22%2B-339933?logo=node.js&logoColor=white">
+  <a href="https://github.com/ethanpam/Tuli/actions/workflows/ci.yml"><img alt="CI status" src="https://github.com/ethanpam/Tuli/actions/workflows/ci.yml/badge.svg?branch=main"></a>
+  <img alt="Node 22.13+" src="https://img.shields.io/badge/node-22.13%2B-339933?logo=node.js&logoColor=white">
   <img alt="discord.js v14" src="https://img.shields.io/badge/discord.js-v14-5865F2?logo=discord&logoColor=white">
   <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white">
   <img alt="SQLite" src="https://img.shields.io/badge/database-SQLite-003B57?logo=sqlite&logoColor=white">
@@ -36,6 +37,8 @@
 6. [Keeping Tuli online](#keeping-tuli-online)
 7. [Troubleshooting](#troubleshooting)
 8. [For developers](#for-developers)
+9. [Contributing](#contributing)
+10. [License](#license)
 
 ---
 
@@ -66,7 +69,7 @@ Type **`/tuli`** in Discord any time to see every command you can use. Each one 
 
 Setting Tuli up takes about 15 minutes. You'll need:
 
-- A computer with [Node.js 22 or newer](https://nodejs.org) (check with `node --version`)
+- A computer with [Node.js 22.13 or newer](https://nodejs.org) (check with `node --version`)
 - A Discord server where you have **Manage Server** permission. Make a private test server first if you can.
 
 ### Step 1: Create the bot on Discord
@@ -617,3 +620,13 @@ docs/tools/         The script that draws this guide's pictures
 ### Updating the pictures
 
 The pictures in `docs/images` come from `npm run docs:images`. It makes README-sized copies of Tuli's artwork in `assets/`: the banner, and a round avatar zoomed in on Tuli's face, which is also Tuli's avatar in the screenshots. The crop is set by `face` in `docs/tools/render.ts`. For the screenshots, it runs Tuli's real commands against an example server (`docs/tools/scenes.ts`), draws each channel the way Discord's dark theme shows it, and saves PNGs and GIFs with Chrome. It needs Google Chrome installed; set `CHROME_PATH` if Chrome isn't in the usual place. Run it after changing how anything looks, and commit the new images.
+
+---
+
+## Contributing
+
+Want to help build Tuli, or just have a question? If you're in our Discord server, ask there. Otherwise, [open an issue](https://github.com/ethanpam/Tuli/issues/new/choose). [CONTRIBUTING.md](CONTRIBUTING.md) walks through making a change, and you don't need a Discord bot to get started.
+
+## License
+
+Tuli's code is under the [MIT License](LICENSE), so you can use it, change it and run your own copy. Tuli's artwork isn't included: please ask before using the pictures in `assets/` and `docs/images/` for anything other than running or working on Tuli.
