@@ -13,6 +13,8 @@
   Quotes, points, levels, a shop, daily questions and trivia, scam protection, and ISU news.
 </p>
 
+<p align="center"><sub>Artwork by Cathy Bui</sub></p>
+
 <p align="center">
   <a href="https://github.com/ethanpam/Tuli/actions/workflows/ci.yml"><img alt="CI status" src="https://github.com/ethanpam/Tuli/actions/workflows/ci.yml/badge.svg?branch=main"></a>
   <img alt="Node 22.13+" src="https://img.shields.io/badge/node-22.13%2B-339933?logo=node.js&logoColor=white">
