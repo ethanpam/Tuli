@@ -1,5 +1,6 @@
 import {
   ActionRowBuilder,
+  AttachmentBuilder,
   ButtonBuilder,
   ButtonStyle,
   EmbedBuilder,
@@ -34,8 +35,21 @@ const TIMEOUT_CHOICES = [
 ];
 
 const tracker = new RepeatTracker();
-/** When each person was last reported, so a scam blasted across channels makes one report and one DM. */
-const lastReported = new Map<string, number>();
+
+type Copy = { channelId: string; messageId: string };
+
+/** A scam Tuli reported. Copies sent within a minute join it, so a blast makes one report and one DM. */
+interface ScamCase {
+  at: number;
+  /** Each copy's message ID, and the channel it was in. */
+  copies: Map<string, string>;
+  deleted: number;
+  report?: Promise<Message | null>;
+  updating?: boolean;
+}
+
+/** Each person's latest case, until staff handle it. */
+const cases = new Map<string, ScamCase>();
 const SAME_BLAST_MS = 60_000;
 
 function durationLabel(minutes: number): string {
@@ -87,58 +101,103 @@ async function warnHackedAccount(member: GuildMember, minutes: number, timedOut:
     .catch(() => {});
 }
 
-/** Times out whoever sent a scam, deletes every copy, and reports it to staff. */
+/** A scam's pictures, blurred, for staff to see. Deleting a message deletes its pictures too, so this has to come first. */
+async function savePictures(message: Message): Promise<AttachmentBuilder[]> {
+  const pictures = message.attachments
+    .filter((file) => file.contentType?.startsWith("image/") && file.size < 5_000_000)
+    .first(4);
+  const saved = await Promise.allSettled(
+    pictures.map(async ({ name, url }) => {
+      const response = await fetch(url, { signal: AbortSignal.timeout(3_000) });
+      if (!response.ok) return [];
+      return new AttachmentBuilder(Buffer.from(await response.arrayBuffer()), { name }).setSpoiler();
+    }),
+  );
+  return saved.flatMap((result) => (result.status === "fulfilled" ? result.value : []));
+}
+
+async function deleteCopies(guild: Guild, scam: ScamCase, copies: Copy[]) {
+  for (const { channelId, messageId } of copies) {
+    const channel = guild.channels.cache.get(channelId);
+    if (!channel?.isTextBased()) continue;
+    await channel.messages.delete(messageId).then(
+      () => scam.deleted++,
+      () => {},
+    );
+  }
+}
+
+/** Every channel a scam was in. A field holds 1,024 characters, which is about 44 channels. */
+function whereField({ copies, deleted }: ScamCase) {
+  const channels = [...new Set(copies.values())].map((id) => `<#${id}>`);
+  const more = channels.length > 40 ? ` and ${channels.length - 40} more` : "";
+  return { name: "Where", value: `${channels.slice(0, 40).join(" ")}${more}\nDeleted ${plural(deleted, "message")}` };
+}
+
+/** Times out whoever sent a scam, deletes every copy, and posts the case for staff to decide on. */
 async function blockScam(
   message: Message<true>,
   member: GuildMember,
   reasons: string[],
-  copies: { channelId: string; messageId: string }[],
-) {
+  scam: ScamCase,
+  copies: Copy[],
+): Promise<Message | null> {
   const { guild } = message;
   const minutes = timeoutMinutes(guild.id);
-  const timedOut = await timeOut(member, minutes, `Tuli: ${reasons[0]}`); // first, so they can't keep posting
-  let deleted = 0;
-  for (const copy of new Map(copies.map((c) => [c.messageId, c])).values()) {
-    const channel = guild.channels.cache.get(copy.channelId);
-    if (!channel?.isTextBased()) continue;
-    await channel.messages.delete(copy.messageId).then(
-      () => deleted++,
-      () => {},
-    );
-  }
+  const [timedOut, pictures] = await Promise.all([
+    timeOut(member, minutes, `Tuli: ${reasons[0]}`), // first, so they can't keep posting
+    savePictures(message),
+  ]);
+  await deleteCopies(guild, scam, copies);
   await warnHackedAccount(member, minutes, timedOut);
 
-  const channels = [...new Set(copies.map((c) => `<#${c.channelId}>`))].join(" ");
-  const done = [
-    `Deleted ${plural(deleted, "message")}`,
-    timedOut
-      ? `timed out for ${durationLabel(minutes)}`
-      : minutes
-        ? "couldn't time out (Tuli's role may be too low)"
-        : "",
-  ];
+  const files = escapeMarkdown(message.attachments.map((file) => file.name).join(", "));
   const report = embed(Colors.danger)
     .setTitle("🚨 Blocked a likely scam")
     .setThumbnail(member.displayAvatarURL())
     .addFields(
       ...memberFields(member),
       { name: "Why", value: reasons.map((reason) => `• ${reason}`).join("\n") },
-      { name: "Where", value: channels },
-      { name: "Message", value: quoted(message.content) },
-      { name: "Done", value: done.filter(Boolean).join(" · ") },
+      whereField(scam),
+      { name: "Message", value: quoted(message.content) + (files && `\n📎 ${truncate(files, 100)}`) },
+      {
+        name: "Timeout",
+        value: timedOut
+          ? durationLabel(minutes)
+          : minutes
+            ? "⚠️ Couldn't time them out. Tuli's role may be too low."
+            : "None, because timeouts are turned off.",
+      },
     )
     .setTimestamp();
+  if (timedOut) report.setFooter({ text: "Dismiss closes this case and lets the timeout run out." });
+  const button = (action: string, label: string, style = ButtonStyle.Secondary) =>
+    new ButtonBuilder().setCustomId(`mod:${action}:${member.id}`).setLabel(label).setStyle(style);
   const buttons = new ActionRowBuilder<ButtonBuilder>().addComponents(
-    new ButtonBuilder().setCustomId(`mod:ban:${member.id}`).setLabel("Ban").setStyle(ButtonStyle.Danger),
+    button("kick", "Kick", ButtonStyle.Danger),
+    ...(timedOut ? [button("untimeout", "Remove timeout")] : []),
+    button("dismiss", "Dismiss"),
   );
-  if (timedOut)
-    buttons.addComponents(
-      new ButtonBuilder()
-        .setCustomId(`mod:untimeout:${member.id}`)
-        .setLabel("Remove timeout")
-        .setStyle(ButtonStyle.Secondary),
-    );
-  await sendStaffLog(guild, { embeds: [report], components: [buttons] });
+  const post = { embeds: [report], components: [buttons] };
+  const posted = await sendStaffLog(guild, { ...post, files: pictures });
+  // Tuli may not be allowed to attach files there, and the case matters more than its pictures.
+  return posted ?? (pictures.length ? sendStaffLog(guild, post) : null);
+}
+
+/** Deletes copies of a scam that came in after the first, and adds their channels to its report. */
+async function addToCase(guild: Guild, scam: ScamCase, copies: Copy[]) {
+  // Leave the ones it already has to blockScam, which saves the pictures before it deletes them.
+  const late = copies.filter(({ messageId }) => !scam.copies.has(messageId));
+  for (const { messageId, channelId } of late) scam.copies.set(messageId, channelId);
+  await deleteCopies(guild, scam, late);
+  if (scam.updating) return; // the update that's waiting for the report will include these
+  scam.updating = true;
+  const report = await scam.report;
+  scam.updating = false;
+  const [current] = report?.embeds ?? [];
+  if (!report || !current) return;
+  const fields = current.fields.map((field) => (field.name === "Where" ? whereField(scam) : field));
+  await report.edit({ embeds: [EmbedBuilder.from(current).setFields(fields)] }).catch(() => {});
 }
 
 /** Asks staff to look at something suspicious without acting on it. */
@@ -157,12 +216,12 @@ async function flagForReview(message: Message<true>, member: GuildMember, reason
       .setCustomId(`mod:punish:${member.id}:${message.channelId}:${message.id}`)
       .setLabel("Delete & time out")
       .setStyle(ButtonStyle.Danger),
-    new ButtonBuilder().setCustomId("mod:dismiss").setLabel("Looks fine").setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder().setCustomId("mod:fine").setLabel("Looks fine").setStyle(ButtonStyle.Secondary),
   );
   await sendStaffLog(message.guild, { embeds: [report], components: [buttons] });
 }
 
-/** Adds a "Handled" line to a report and removes its buttons. Call deferUpdate() first. */
+/** Adds a "Handled" line to a report and removes its buttons (and the note about them). Call deferUpdate() first. */
 async function closeReport(
   interaction: MessageComponentInteraction<"cached">,
   outcome: string,
@@ -174,20 +233,20 @@ async function closeReport(
       : await interaction.channel?.messages.fetch(messageId).catch(() => null);
   const [original] = message?.embeds ?? [];
   if (!message || !original) return;
-  const updated = EmbedBuilder.from(original).addFields({
-    name: "Handled",
-    value: `${outcome} by ${interaction.user}`,
-  });
+  const updated = EmbedBuilder.from(original)
+    .addFields({ name: "Handled", value: `${outcome} by ${interaction.user}` })
+    .setFooter(null);
   if (messageId === interaction.message.id) await interaction.editReply({ embeds: [updated], components: [] });
   else await message.edit({ embeds: [updated], components: [] });
 }
 
 const REQUIRED: Record<string, bigint> = {
-  ban: PermissionFlagsBits.BanMembers,
-  "ban-confirm": PermissionFlagsBits.BanMembers,
+  kick: PermissionFlagsBits.KickMembers,
+  "kick-confirm": PermissionFlagsBits.KickMembers,
   untimeout: PermissionFlagsBits.ModerateMembers,
-  punish: PermissionFlagsBits.ModerateMembers,
   dismiss: PermissionFlagsBits.ModerateMembers,
+  punish: PermissionFlagsBits.ModerateMembers,
+  fine: PermissionFlagsBits.ModerateMembers,
 };
 
 const reportButtons: ComponentHandler = {
@@ -199,45 +258,48 @@ const reportButtons: ComponentHandler = {
       return;
     }
     const { guild } = interaction;
-    // Discord gives up on a click after 3 seconds, so answer it before the slow work ("ban" answers right away).
-    if (action !== "ban") await interaction.deferUpdate();
+    // Discord gives up on a click after 3 seconds, so answer it before the slow work ("kick" answers right away).
+    if (action !== "kick") {
+      await interaction.deferUpdate();
+      cases.delete(`${guild.id}:${userId}`); // staff are handling it, so this person's next scam is a new case
+    }
 
     switch (action) {
-      case "ban": {
-        // Ask first, so a misclick can't ban anyone.
+      case "kick": {
+        // Ask first, so a misclick can't kick anyone.
         const confirm = new ActionRowBuilder<ButtonBuilder>().addComponents(
           new ButtonBuilder()
-            .setCustomId(`mod:ban-confirm:${userId}:${interaction.message.id}`)
-            .setLabel("Yes, ban them")
+            .setCustomId(`mod:kick-confirm:${userId}:${interaction.message.id}`)
+            .setLabel("Yes, kick them")
             .setStyle(ButtonStyle.Danger),
         );
         await interaction.reply({
-          embeds: [notice("warning", `Ban <@${userId}> and delete their messages from the last day?`)],
+          embeds: [notice("warning", `Kick <@${userId}> from the server? They can rejoin if they have an invite.`)],
           components: [confirm],
           flags: MessageFlags.Ephemeral,
         });
         return;
       }
-      case "ban-confirm": {
+      case "kick-confirm": {
         const [reportId] = rest;
-        const banned = await guild.members
-          .ban(userId, {
-            deleteMessageSeconds: 24 * 60 * 60,
-            reason: `Scam, banned by ${interaction.user.username} via Tuli`,
-          })
-          .then(
-            () => true,
-            () => false,
-          );
-        if (!banned) {
+        const kicked = await guild.members.kick(userId, `Scam, kicked by ${interaction.user.username} via Tuli`).then(
+          () => true,
+          () => false,
+        );
+        if (!kicked) {
           await interaction.editReply({
-            embeds: [notice("error", "Discord wouldn't let Tuli ban them. Tuli's role may be below theirs.")],
+            embeds: [
+              notice(
+                "error",
+                "Tuli couldn't kick them. They may have left already. If not, Tuli needs the **Kick Members** permission and a role above theirs.",
+              ),
+            ],
             components: [],
           });
           return;
         }
-        await interaction.editReply({ embeds: [notice("success", `Banned <@${userId}>.`)], components: [] });
-        if (reportId) await closeReport(interaction, "🔨 Banned", reportId);
+        await interaction.editReply({ embeds: [notice("success", `Kicked <@${userId}>.`)], components: [] });
+        if (reportId) await closeReport(interaction, "👢 Kicked", reportId);
         return;
       }
       case "untimeout": {
@@ -253,6 +315,10 @@ const reportButtons: ComponentHandler = {
             "error",
             "Discord wouldn't let Tuli remove the timeout. They may have left the server, or Tuli's role may be below theirs.",
           );
+        return;
+      }
+      case "dismiss": {
+        await closeReport(interaction, "📁 Dismissed");
         return;
       }
       case "punish": {
@@ -271,7 +337,7 @@ const reportButtons: ComponentHandler = {
         );
         return;
       }
-      case "dismiss": {
+      case "fine": {
         await closeReport(interaction, "👍 Marked as fine");
         return;
       }
@@ -499,7 +565,8 @@ export const moderationFeature: Feature = {
   permissions: {
     ManageMessages: "delete scams and purge messages",
     ModerateMembers: "time out scammers",
-    BanMembers: "ban people from scam reports",
+    KickMembers: "kick people from scam reports",
+    AttachFiles: "show staff the pictures in a scam",
   },
 
   onReady() {
@@ -529,18 +596,23 @@ export const moderationFeature: Feature = {
       : null;
 
     if (burst || verdict?.action === "block") {
+      const copies = burst ?? [{ channelId: message.channelId, messageId: message.id }];
       const who = `${message.guildId}:${member.id}`;
-      if (Date.now() - (lastReported.get(who) ?? 0) < SAME_BLAST_MS) {
-        await message.delete().catch(() => {});
+      const known = cases.get(who);
+      if (known && Date.now() - known.at < SAME_BLAST_MS) {
+        await addToCase(message.guild, known, copies);
         return STOP;
       }
-      lastReported.set(who, Date.now());
       const reasons = [...(verdict?.action === "block" ? verdict.reasons : [])];
-      if (burst)
-        reasons.push(
-          `Posted the same message in ${new Set(burst.map((m) => m.channelId)).size} channels within a minute`,
-        );
-      await blockScam(message, member, reasons, burst ?? [{ channelId: message.channelId, messageId: message.id }]);
+      if (burst) reasons.push("Posted the same message in several channels within a minute");
+      const scam: ScamCase = {
+        at: Date.now(),
+        copies: new Map(copies.map(({ messageId, channelId }) => [messageId, channelId])),
+        deleted: 0,
+      };
+      cases.set(who, scam);
+      scam.report = blockScam(message, member, reasons, scam, copies);
+      await scam.report;
       return STOP;
     }
     if (verdict?.action === "flag") await flagForReview(message, member, verdict.reasons);
@@ -557,7 +629,8 @@ export const moderationFeature: Feature = {
         "⚠️ Tuli can't read messages yet. Turn on **Message Content Intent** in the Discord Developer Portal → Bot, then restart Tuli.",
       );
     }
-    if (on && !getSetting(guild.id, "logChannelId")) lines.push("⚠️ Set a staff log channel to see what Tuli blocks.");
+    if (on && !getSetting(guild.id, "logChannelId"))
+      lines.push("⚠️ Set a staff log channel, or staff won't see who Tuli times out.");
     return [{ name: "🛡️ Scam protection", value: lines.join("\n") }];
   },
 };

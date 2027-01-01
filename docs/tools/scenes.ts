@@ -243,6 +243,7 @@ export async function buildScenes(tuliAvatar: string) {
   });
   scamFrames.push({ shot: shot("general", 3), delay: 2400 });
   await world.deliver(scam);
+  for (const channel of ["bot", "qotd"]) await world.say(riley, channel, scam.content!);
   scamFrames.push({ shot: shot("general", 2), delay: 1400 }, { shot: shot("staff-log", 1), delay: 4200 });
   animations.push({ name: "scam", frames: scamFrames });
   shots.scam = shot("staff-log", 1);

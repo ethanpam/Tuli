@@ -55,7 +55,7 @@
 | 🏆 **Levels**    | Earn XP by chatting, level up, climb the leaderboard             | Hand out roles at certain levels                                |
 | 🛍️ **Shop**      | Spend points on roles and prizes                                 | Sell roles (automatic) or prizes you deliver, like trivia hints |
 | ❓ **Questions** | Answer the question of the day, play trivia, vote in polls       | Queue questions and choose when they post                       |
-| 🛡️ **Safety**    | Scams get cleaned up automatically                               | Scam reports with one-click ban; warnings and purge             |
+| 🛡️ **Safety**    | Scams get cleaned up automatically                               | Decide if a scammer is kicked; warnings and purge               |
 | 📰 **Feeds**     | ISU news and opportunities posted in a channel                   | Follow any website's RSS feed, filtered by keywords             |
 
 Type **`/tuli`** in Discord any time to see every command you can use. Each one is clickable:
@@ -133,7 +133,7 @@ Do these once, in order. Everything here is under **`/admin`**, which only peopl
 - [ ] **Check everything:** `/admin setup overview`. If Tuli is missing a permission, click **Update Tuli's permissions**.
 
 > [!IMPORTANT]
-> Discord only lets a bot time out members and give roles that sit **below** its own role. This is the most common reason for "Tuli couldn't give the role".
+> Discord only lets a bot time out or kick members, and give roles, that sit **below** its own role. This is the most common reason for "Tuli couldn't give the role".
 
 <p align="center"><img src="docs/images/setup.png" alt="The /admin setup overview showing every feature's settings and a permissions check" width="620"></p>
 
@@ -358,14 +358,15 @@ stateDiagram-v2
 
 Hacked accounts love student servers: "free Nitro" links, fake Steam sites, and "I'm giving away my MacBook, DM me". Tuli catches them automatically.
 
-<p align="center"><img src="docs/images/scam.gif" alt="A scam message appears in #general, disappears, and a report shows up in #staff-log" width="620"></p>
+<p align="center"><img src="docs/images/scam.gif" alt="A scam message appears in #general, disappears, and a case for staff shows up in #staff-log" width="620"></p>
 
 ```mermaid
 flowchart LR
     A[New message] --> B{From a moderator?}
     B -- Yes --> OK[Leave it alone]
     B -- No --> C{Known scam?}
-    C -- Yes --> D["Delete, time out,<br/>DM the sender,<br/>report to staff"]
+    C -- Yes --> D["Delete, time out,<br/>DM the sender"]
+    D --> S["Staff kick them,<br/>remove the timeout,<br/>or dismiss the case"]
     C -- No --> E{Giveaway bait?}
     E -- Yes --> F[Flag for staff]
     E -- No --> OK
@@ -383,7 +384,7 @@ flowchart LR
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/images/scam-report.png" alt="Scam report in the staff log with Ban and Remove timeout buttons"></td>
+    <td width="50%"><img src="docs/images/scam-report.png" alt="Scam case in the staff log with Kick, Remove timeout and Dismiss buttons"></td>
     <td width="50%"><img src="docs/images/scam-dm.png" alt="The DM Tuli sends: your account may be hacked"></td>
   </tr>
   <tr>
@@ -392,7 +393,14 @@ flowchart LR
   </tr>
 </table>
 
-- **Ban** asks you to confirm first, so a misclick can't ban anyone.
+When Tuli times someone out, it posts the case in your staff channel: who it was, what they posted (pictures are blurred), every channel it was in, and why. **Nobody is kicked automatically.** A staff member decides:
+
+- **Kick** removes them from the server. It asks you to confirm first, so a misclick can't kick anyone, and only staff with Discord's **Kick Members** permission can use it.
+- **Remove timeout** lets them talk again right away, for when Tuli got it wrong.
+- **Dismiss** closes the case and lets the timeout run out.
+
+Good to know:
+
 - Change the timeout (or turn protection off) with `/admin protection configure`. The default is on, with a 1-day timeout.
 - Test a message without posting it: `/admin protection test message:free nitro https://dlscord.gift/x`
 - Moderators (anyone with **Manage Messages**) are never checked.

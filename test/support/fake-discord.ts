@@ -30,6 +30,7 @@ export interface ChatMessage {
   content?: string;
   embeds: APIEmbed[];
   components: unknown[];
+  files?: { name: string | null; url?: string; size?: number; contentType?: string }[];
   time: number;
   ephemeral?: boolean;
   /** For ephemeral messages: the only person who can see it. */
@@ -62,7 +63,7 @@ interface FakeGuild {
   iconURL(): null;
   channels: { cache: Collection<string, unknown> };
   roles: { cache: Collection<string, unknown> };
-  members: { me: unknown; fetch(id: string): Promise<unknown>; ban(): Promise<void> };
+  members: { me: unknown; fetch(id: string): Promise<unknown>; kick(id: string): Promise<void> };
 }
 
 type Options = Record<string, string | number | boolean | Person | { role: string } | { channel: string }>;
@@ -87,6 +88,9 @@ export class World {
   readonly people = new Map<string, Person>();
   /** Pop-up forms Tuli has shown, newest last. */
   readonly modals: unknown[] = [];
+  readonly kicked: string[] = [];
+  /** Timeouts Tuli gave (in milliseconds) or removed (null), newest last. */
+  readonly timeouts: { id: string; ms: number | null }[] = [];
   readonly router;
   readonly guild: FakeGuild;
   readonly client;
@@ -132,7 +136,7 @@ export class World {
           if (!person) throw new Error("Unknown member");
           return this.member(person);
         },
-        ban: async () => {},
+        kick: async (id: string) => void this.kicked.push(id),
       },
     };
   }
@@ -171,9 +175,9 @@ export class World {
     person: Person,
     channelId: string,
     content: string,
-    { replyTo }: { replyTo?: ChatMessage } = {},
+    { replyTo, files }: { replyTo?: ChatMessage; files?: ChatMessage["files"] } = {},
   ): Promise<ChatMessage> {
-    const record = this.post(channelId, person, { content }, replyTo ? { replyTo: replyTo.id } : {});
+    const record = this.post(channelId, person, { content, files }, replyTo ? { replyTo: replyTo.id } : {});
     await this.deliver(record);
     return record;
   }
@@ -276,10 +280,11 @@ export class World {
       record.content = payload;
       return;
     }
-    const p = (payload ?? {}) as { content?: string; embeds?: unknown[]; components?: unknown[] };
+    const p = (payload ?? {}) as Partial<ChatMessage>;
     if ("content" in p) record.content = p.content ?? undefined;
     if (p.embeds) record.embeds = p.embeds.map(json) as APIEmbed[];
     if (p.components) record.components = p.components.map(json);
+    if (p.files) record.files = p.files;
   }
 
   // ─── Imitations of discord.js objects ──────────────────────────────────────
@@ -310,7 +315,7 @@ export class World {
       guild: this.guild,
       displayName: person.name,
       displayAvatarURL: () => avatarUrl(person),
-      joinedAt: new Date(Date.now() - 200 * 24 * 60 * 60 * 1000),
+      joinedAt: new Date(Date.now() - (person.newAccount ? 39 : 200) * 24 * 60 * 60 * 1000),
       moderatable: true,
       permissions: { has: () => !!person.staff || !!person.bot },
       roles: {
@@ -319,7 +324,7 @@ export class World {
         botRole: null,
         add: async (role: { id: string }) => void roles.set(role.id, role),
       },
-      timeout: async () => {},
+      timeout: async (ms: number | null) => void this.timeouts.push({ id: person.id, ms }),
       send: async (payload: unknown) => this.post(`dm-${person.id}`, this.tuli, payload),
       toString: () => `<@${person.id}>`,
     };
@@ -384,7 +389,7 @@ export class World {
       },
       createdTimestamp: record.time,
       url: `https://discord.com/channels/${this.guild.id}/${record.channelId}/${record.id}`,
-      attachments: new Collection(),
+      attachments: new Collection((record.files ?? []).map((file, i) => [String(i), file])),
       system: false,
       inGuild: () => true,
       mentions: this.mentions(record),
