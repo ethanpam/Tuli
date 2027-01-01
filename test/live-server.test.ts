@@ -242,9 +242,37 @@ test("people pay the price on the button, and are only told staff know when staf
   assert.match(text(shop), /You bought.*\nLet a staff member know/);
 });
 
+test("/events shows the event that's on now, or the next one, in full before the others", async () => {
+  const { world, guildId, alex } = setUp();
+  const add = (title: string, hoursFromNow: number) =>
+    addEvent(guildId, {
+      title,
+      starts_at: Date.now() + hoursFromNow * 3_600_000,
+      location: `${title} room`,
+      description: "",
+      link: "",
+      created_by: "staff",
+    });
+  const shown = async () => {
+    await world.command(alex, "general", "events");
+    return world.latest("general").embeds[0];
+  };
+  add("Boba social", 48);
+  add("GBM", 24);
+  const before = await shown();
+  assert.equal(before?.title, "📅 Next event");
+  assert.match(before?.description ?? "", /^### GBM\n[^]*GBM room[^]*After that[^]*Boba social/);
+
+  add("Movie night", -1);
+  const during = await shown();
+  assert.equal(during?.title, "🟢 Happening now");
+  assert.match(during?.description ?? "", /^### Movie night\n[^]*Movie night room[^]*After that[^]*GBM[^]*Boba social/);
+  assert.doesNotMatch(during?.description ?? "", /GBM room/, "the others are short");
+});
+
 test("/events works when the calendar is full of long events", async () => {
   const { world, guildId, alex } = setUp();
-  for (let i = 1; i <= 8; i++)
+  for (let i = 1; i <= 30; i++)
     addEvent(guildId, {
       title: `GBM #${i} ${"*".repeat(90)}`,
       starts_at: Date.now() + i * 86_400_000,
@@ -254,7 +282,7 @@ test("/events works when the calendar is full of long events", async () => {
       created_by: "staff",
     });
   await world.command(alex, "general", "events");
-  assert.match(text(world.latest("general")), /GBM \\?#1[^]*and more after that/);
+  assert.match(text(world.latest("general")), /GBM \\?#1 [^]*GBM \\?#2 [^]*GBM \\?#11 [^]*and more after that/);
 });
 
 test("/points history works whatever people write in their reasons", async () => {

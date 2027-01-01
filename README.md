@@ -49,7 +49,7 @@
 |                  | For members                                                      | For staff                                                       |
 | ---------------- | ---------------------------------------------------------------- | --------------------------------------------------------------- |
 | 🐰 **Chat**      | Talk to Tuli like a friend: about the group, events, your points | Tell Tuli about your group and shape its personality            |
-| 📅 **Events**    | See what's coming up                                             | Put GBMs and socials on the calendar                            |
+| 📅 **Events**    | See what's on now and what's next                                | Put GBMs and socials on the calendar                            |
 | 💬 **Quotes**    | Save funny moments and pull up a random one                      | Remove any quote                                                |
 | 🪙 **Points**    | Daily rewards with streaks, send points to friends               | Reward people, e.g. for coming to a GBM                         |
 | 🏆 **Levels**    | Earn XP by chatting, level up, climb the leaderboard             | Hand out roles at certain levels                                |
@@ -185,9 +185,9 @@ Mention Tuli and just talk. It knows about your group and what's coming up, and 
 
 ### 📅 Events
 
-Put GBMs and socials on Tuli's calendar. Members see them with `/events`, and Tuli uses them when people ask what's coming up.
+Put GBMs and socials on Tuli's calendar. `/events` shows the event that's on now, or the next one, with all its details, and lists the ones after it. Tuli also uses the calendar when people ask what's coming up.
 
-<p align="center"><img src="docs/images/events.png" alt="The /events list: GBM #4 Mooncake Night, a boba social, and a Halloween GBM" width="620"></p>
+<p align="center"><img src="docs/images/events.png" alt="/events shows the next event, GBM #4 Mooncake Night, in full, then a boba social and a Halloween GBM" width="620"></p>
 
 ```text
 /admin events add title:GBM #4: Mooncake Night date:10/8 time:6:30 PM location:MU Great Hall description:Mooncakes, lanterns and trivia! link:https://forms.gle/...
@@ -196,7 +196,7 @@ Put GBMs and socials on Tuli's calendar. Members see them with `/events`, and Tu
 
 - **Dates** can be written as `10/8`, `10/8/2026` or `2026-10-08`.
 - **Times** can be written as `6:30 PM`, `6pm` or `18:30`, in your server's timezone.
-- Events stay listed until 3 hours after they start.
+- Only one event runs at a time: an event is over 3 hours after it starts, or as soon as the next one starts.
 - Everyone sees the times in their own timezone.
 
 ### 💬 Quotes

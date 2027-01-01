@@ -34,6 +34,15 @@ test("upcoming events are soonest first and include ones still happening", () =>
   );
 });
 
+test("only one event runs at a time, so an event is over once the next one starts", () => {
+  const now = Date.parse("2026-10-06T14:00:00Z");
+  addEvent("e4", event("GBM", now - 2 * 60 * 60 * 1000));
+  addEvent("e4", event("Boba after", now + 60_000));
+  const titles = (at: number) => upcomingEvents("e4", 10, at).map((e) => e.title);
+  assert.deepEqual(titles(now), ["GBM", "Boba after"]);
+  assert.deepEqual(titles(now + 60_000), ["Boba after"]);
+});
+
 test("events can be found by title and removed", () => {
   const now = Date.now();
   const gbm = addEvent("e3", event("GBM #3: Mooncake Night", now + 86_400_000));

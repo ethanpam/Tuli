@@ -6,6 +6,7 @@ import {
   time,
   TimestampStyles,
   type EmbedBuilder,
+  type TimestampStylesString,
 } from "discord.js";
 import { getTimezone } from "../../settings.js";
 import { friendlyDateTime, parseDateTime } from "../../time.js";
@@ -13,10 +14,17 @@ import type { AdminGroup, Feature } from "../../types.js";
 import { embed, replyNotice, truncate } from "../../ui.js";
 import { addEvent, findUpcomingEvents, getEvent, removeEvent, upcomingEvents, type Event } from "./store.js";
 
+/** How many events /events lists under the first. Even the longest ones fit in an embed (4,096 characters). */
+const LISTED_AFTER = 10;
+
+function startTime(event: Event, style: TimestampStylesString = TimestampStyles.LongDateShortTime): string {
+  return time(Math.floor(event.starts_at / 1000), style);
+}
+
 function eventLines(event: Event): string {
   const lines = [
     `### ${escapeMarkdown(event.title)}`,
-    `🗓️ ${time(Math.floor(event.starts_at / 1000), TimestampStyles.LongDateShortTime)} · ${time(Math.floor(event.starts_at / 1000), TimestampStyles.RelativeTime)}`,
+    `🗓️ ${startTime(event)} · ${startTime(event, TimestampStyles.RelativeTime)}`,
   ];
   if (event.location) lines.push(`📍 ${escapeMarkdown(event.location)}`);
   if (event.description) lines.push(`> ${escapeMarkdown(truncate(event.description, 300)).replace(/\n/g, "\n> ")}`);
@@ -24,19 +32,16 @@ function eventLines(event: Event): string {
   return lines.join("\n");
 }
 
-/** The soonest events, as many as fit in one embed (4,096 characters). */
-function eventsEmbed(events: Event[]): EmbedBuilder {
-  let list = "";
-  for (const lines of events.map(eventLines)) {
-    if (list.length + lines.length > 4000) {
-      list += "\n\n-# …and more after that";
-      break;
-    }
-    list += `${list && "\n\n"}${lines}`;
-  }
+/** The event that's on now, or the next one, in full. The ones after it get a line each. */
+function eventsEmbed(first: Event, later: Event[]): EmbedBuilder {
+  const lines = [eventLines(first)];
+  if (later.length) lines.push("", "**After that**");
+  for (const event of later.slice(0, LISTED_AFTER))
+    lines.push(`• ${escapeMarkdown(event.title)} · ${startTime(event)}`);
+  if (later.length > LISTED_AFTER) lines.push("-# …and more after that");
   return embed()
-    .setTitle("📅 Upcoming events")
-    .setDescription(list)
+    .setTitle(first.starts_at <= Date.now() ? "🟢 Happening now" : "📅 Next event")
+    .setDescription(lines.join("\n"))
     .setFooter({ text: "Times are shown in your own timezone" });
 }
 
@@ -112,7 +117,7 @@ const eventsAdmin: AdminGroup = {
         interaction,
         "success",
         `Added **${escapeMarkdown(event.title)}** on ${friendlyDateTime(event.starts_at, timezone)} (${timezone}).`,
-        [eventsEmbed([event])],
+        [embed().setDescription(eventLines(event))],
       );
       return;
     }
@@ -149,12 +154,12 @@ export const eventsFeature: Feature = {
         .setDescription("See what's coming up")
         .setContexts(InteractionContextType.Guild),
       async execute(interaction) {
-        const events = upcomingEvents(interaction.guildId, 8);
-        if (events.length === 0) {
+        const [first, ...later] = upcomingEvents(interaction.guildId, LISTED_AFTER + 2); // 1 extra, to know if there's more
+        if (!first) {
           await replyNotice(interaction, "info", "Nothing's on the calendar yet. Check back soon!");
           return;
         }
-        await interaction.reply({ embeds: [eventsEmbed(events)], flags: MessageFlags.Ephemeral });
+        await interaction.reply({ embeds: [eventsEmbed(first, later)], flags: MessageFlags.Ephemeral });
       },
     },
   ],
