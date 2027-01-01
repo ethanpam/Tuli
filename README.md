@@ -365,11 +365,11 @@ flowchart LR
     A[New message] --> B{From a moderator?}
     B -- Yes --> OK[Leave it alone]
     B -- No --> C{Known scam?}
+    C -- No --> E{Giveaway bait?}
+    E -- No --> OK
+    E -- Yes --> F[Flag for staff]
     C -- Yes --> D["Delete, time out,<br/>DM the sender"]
     D --> S["Staff kick them,<br/>remove the timeout,<br/>or dismiss the case"]
-    C -- No --> E{Giveaway bait?}
-    E -- Yes --> F[Flag for staff]
-    E -- No --> OK
 ```
 
 **Known scams**, which Tuli deletes right away:
