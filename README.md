@@ -13,7 +13,7 @@
   Quotes, points, levels, a shop, daily questions and trivia, scam protection, and ISU news.
 </p>
 
-<p align="center"><sub>Artwork by Cathy Bui</sub></p>
+<p align="center"><sub>Artwork by <a href="https://www.linkedin.com/in/cathybui/">Cathy Bui</a></sub></p>
 
 <p align="center">
   <a href="https://github.com/ethanpam/Tuli/actions/workflows/ci.yml"><img alt="CI status" src="https://github.com/ethanpam/Tuli/actions/workflows/ci.yml/badge.svg?branch=main"></a>
