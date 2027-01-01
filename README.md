@@ -24,7 +24,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/chat.gif" alt="Alex asks Tuli what ASU is about; Tuli answers casually and mentions the next GBM, then checks Alex's daily points" width="640">
+  <img src="docs/images/chat.gif" alt="Alex asks Tuli what ASU is about; she explains, checks Alex's daily points, and comforts them about not knowing anyone" width="640">
 </p>
 
 ---
@@ -145,9 +145,9 @@ Then turn on the features you want. Each guide below explains how.
 
 ### 🐰 Chat with Tuli
 
-Mention Tuli and just talk. It knows about your group and what's coming up, and it can check things for you (your points, level, today's question, the shop) or even claim your daily points.
+Mention Tuli and just talk. She knows about your group and what's coming up, and she can check things for you (your points, level, today's question, the shop) or even claim your daily points.
 
-<p align="center"><img src="docs/images/chat.gif" alt="A conversation with Tuli: it welcomes a new member, then checks their daily points" width="620"></p>
+<p align="center"><img src="docs/images/chat.gif" alt="A conversation with Tuli: she welcomes a new member, checks their daily points, and comforts them about not knowing anyone" width="620"></p>
 
 **Turn it on**
 
@@ -158,30 +158,48 @@ Mention Tuli and just talk. It knows about your group and what's coming up, and 
 
 **How members use it**
 
-- **Mention Tuli** with anything: `@Tuli when's the next GBM?`
-- **Reply** to one of Tuli's messages to keep talking. It remembers the conversation through the reply chain.
-- **Ask it to do things:** "what level am I?", "claim my daily", "give me a quote from Sam", "what's in the shop?". It only acts for the person talking to it, and it can't do anything staff-only.
+- **Mention her** with anything: `@Tuli when's the next GBM?`
+- **Keep going with `@Tuli`.** She remembers the last 20 messages to and from her in that channel, for up to 6 hours. To pick an older conversation back up, reply to one of its messages.
+- **Ask her to do things:** "what level am I?", "claim my daily", "give me a quote from Sam", "what's in the shop?", "where do I post food pics?". She only acts for the person talking to her, and she can't do anything staff-only.
 
-**Personality.** Tuli talks like a friendly upperclassman texting a friend, not a customer-service bot: short, casual, a little playful. Change it with `/admin ai personality`; a form opens with the current personality, and clearing it goes back to the default. Some rules always apply, whatever the personality says:
+**Who she is.** Tuli is a small, very expressive bunny who takes small things very seriously. Stories about a rabbit on the moon are told all over Asia, and she's one of those rabbits. During the Mid-Autumn Festival she leaned over the edge to see what smelled so good down here, and fell for four days.
 
-- It won't make up events, dates or facts it wasn't told.
-- It keeps things PG-13.
-- It never pings anyone.
-- If someone sincerely asks whether it's a bot, it says yes.
+|                 |                                                                                              |
+| --------------- | -------------------------------------------------------------------------------------------- |
+| **Birthday**    | September 29, 2026, the day she landed in Ames (and the day of her first line of code)       |
+| **Height**      | Three boba cups, five with the ears                                                          |
+| **Bow**         | The ribbon from the first mooncake anyone shared with her                                    |
+| **Thumbs-up**   | The first thing she understood on Earth, so now she gives everyone one                       |
+| **Glasses**     | Earth is blurry up close when you've only seen it from the moon                              |
+| **Loves**       | Mochi, boba with extra pearls, sunny naps, group photos                                      |
+| **Scared of**   | Thunder, geese, 8 a.m. classes                                                               |
+| **Sounds like** | "honk!" (bunnies really do that when they're excited), "eep", "hmph", "ehehe" and some "uwu" |
+| **Dream**       | One photo with everybody in it                                                               |
 
-**What it knows:** your `/admin ai about` text, the next 5 events on the calendar, today's date and time, and the commands members can use, which it links so they're clickable.
+**Change her personality** with `/admin ai personality`. A form opens with the current one, and clearing it goes back to the default. A server with its own version keeps it when the default changes. Whatever you write, she's also told to:
+
+- Answer real questions first, then be cute.
+- Only state facts you've given her, and say so when she doesn't know.
+- Be everyone's friend and nobody's girlfriend, and keep it PG-13.
+- Let people leave happily, with no guilt trips.
+- Say she's a bot when someone sincerely asks.
+- Drop the act if someone might be in danger, and point them to 988, the US crisis line.
+
+AI can still slip, so treat these as strong habits, not promises. One thing is certain: her replies can't ping anyone.
+
+**What she knows:** your `/admin ai about` text, the next 5 events on the calendar, today's date and time, the channels that person can see, and the commands members can use, which she links so they're clickable.
 
 > [!WARNING]
 > **Read the free tier's rules before turning chat on.**
 >
 > - With a free Gemini key, Google uses what people send Tuli, and Tuli's replies, to improve its products, and human reviewers may read them.
 > - Google's terms require users to be 18 or older, and don't allow apps likely to be used by people under 18. Don't turn chat on if your server may have members under 18.
-> - Let your members know. Tuli mentions Google in `/tuli`. It sends Google what people say to it, with their display names, plus the messages above in the same reply chain. So if Alex replies to Sam's message and mentions Tuli, Sam's message is sent too. It also sends what it looks up to answer, like the leaderboard or a saved quote. It never sends the rest of the chat.
+> - Let your members know. Tuli mentions Google in `/tuli`. She sends Google what people say to her, with their display names, along with the recent chat with her in that channel and the messages above in the same reply chain. So if Alex replies to Sam's message and mentions Tuli, Sam's message is sent too. She also sends what she looks up to answer, like the leaderboard, a saved quote or the channel list. She never sends the rest of the chat.
 
 **Limits:** to stay within the free tier, each person can message Tuli once every 5 seconds (extra messages get a ⏳), and each server gets up to 400 replies a day. Google's own limits for your key are shown in [AI Studio](https://aistudio.google.com). When Gemini is busy, Tuli says so instead of breaking. The default model is `gemini-3.5-flash-lite`; set `GEMINI_MODEL` in `.env` to use another, such as `gemini-3.8-flash`.
 
 > [!NOTE]
-> The conversation above is an example. Gemini's lines were scripted for the picture, while the tool Tuli used (checking Alex's daily points) ran for real. Real replies will vary.
+> Tuli's replies in the picture came from the real Gemini and were played back to draw it. Yours will vary.
 
 ### 📅 Events
 
@@ -477,7 +495,7 @@ Tuli checks every 10 minutes and posts at most 5 items at a time. When you add a
 | `/admin protection configure` · `test`                                       | Scam protection settings, or test a message            |
 | `/admin feeds add` · `list` · `remove` · `preview`                           | Follow websites' RSS feeds                             |
 | `/admin ai status` · `enable` · `disable` · `test`                           | Turn chatting with Tuli on or off, or try it privately |
-| `/admin ai about` · `personality`                                            | What Tuli knows about your group, and how it talks     |
+| `/admin ai about` · `personality`                                            | What Tuli knows about your group, and how she talks    |
 | `/admin events add` · `remove`                                               | Put events on the calendar                             |
 
 Server owners can change who may use `/admin` or `/mod` in **Server Settings → Integrations → Tuli**.

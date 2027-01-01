@@ -2,8 +2,10 @@
 // features run against it unchanged, and every message they send is recorded so it can be
 // drawn. Only the parts of discord.js that Tuli actually touches are imitated.
 import {
+  ChannelType,
   Collection,
   MessageFlags,
+  PermissionFlagsBits,
   PermissionsBitField,
   type APIEmbed,
   type RESTPostAPIApplicationCommandsJSONBody,
@@ -47,6 +49,8 @@ export interface Channel {
   id: string;
   name: string;
   topic?: string;
+  /** Only staff (and Tuli) can see it. */
+  staffOnly?: boolean;
 }
 
 export interface Role {
@@ -344,13 +348,30 @@ export class World {
       isDMBased: () => false,
       parentId: null,
       sendTyping: async () => {},
+      topic: channel?.topic ?? null,
+      type: ChannelType.GuildText,
       permissionsFor: (who: { id: string } | null) => ({
-        has: () => who?.id === this.tuli.id || !!this.people.get(who?.id ?? "")?.staff,
+        has: (permission: unknown) =>
+          who?.id === this.tuli.id ||
+          !!this.people.get(who?.id ?? "")?.staff ||
+          (permission === PermissionFlagsBits.ViewChannel && !channel?.staffOnly),
       }),
       send: async (payload: unknown) => this.message(this.post(channelId, this.tuli, payload)),
       messages: {
-        fetch: async (id: string) => {
-          const record = this.messages.find((m) => m.id === id && !m.deleted);
+        fetch: async (which: string | { limit: number; before?: string }) => {
+          if (typeof which !== "string") {
+            const before = this.messages.findIndex((m) => m.id === which.before);
+            const earlier = (before === -1 ? this.messages : this.messages.slice(0, before)).filter(
+              (m) => m.channelId === channelId && !m.deleted,
+            );
+            return new Collection(
+              earlier
+                .slice(-which.limit)
+                .reverse()
+                .map((m) => [m.id, this.message(m)]),
+            );
+          }
+          const record = this.messages.find((m) => m.id === which && !m.deleted);
           if (!record) throw new Error("Unknown message");
           return this.message(record);
         },

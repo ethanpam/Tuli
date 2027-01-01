@@ -317,7 +317,8 @@ export async function buildScenes(tuliAvatar: string) {
   shots.events = shot("bot", 1, alex.id);
 
   // ─── Chatting with Tuli ─────────────────────────────────────────────────────
-  // Gemini's side is scripted here; the tools it calls (like claiming daily points) run for real.
+  // These are real Gemini replies to these messages, played back so the picture stays the same.
+  // The tools it calls (like claiming daily points) run for real.
   process.env.GEMINI_API_KEY = "docs";
   setSetting(GUILD, "aiEnabled", true);
   setSetting(
@@ -328,31 +329,36 @@ export async function buildScenes(tuliAvatar: string) {
   const gemini = fakeGemini(
     [
       {
-        text: "welcome in!! 🎉 we're basically one big friend group at ISU: GBMs, food, games, and way too many boba runs. next GBM is this thursday at 6:30 in the MU great hall, you should come",
+        text: "hi alex!! welcome to the server, i'm so happy you're here. ASU is our student org at Iowa State where we hang out, eat good food, and have fun together at our meetings every other Thursday at 6:30 PM in the MU Great Hall *binkies* uwu",
       },
     ],
     [{ functionCall: { name: "claim_daily_points", args: {} } }],
-    [{ text: "you already grabbed today's points, silly 😆 come back after midnight to keep that 4-day streak alive" }],
+    [
+      {
+        text: "you already grabbed your daily points for today, alex, but you're on a great 4-day streak! you can claim them again right after midnight.",
+      },
+    ],
+    [
+      {
+        text: "oh alex, i felt the exact same way when i fell right out of the sky and landed here. everyone is super nice though, and you can always sit next to me uwu",
+      },
+    ],
   );
   world.addChannel({ id: "hangout", name: "hangout", topic: "Chat with Tuli and everyone else" });
   const chatFrames: Animation["frames"] = [];
   clock.advance(5 * 60_000);
-  const hello = world.post("hangout", alex, { content: `<@${tuli.id}> hiii I just joined, what's ASU about?` });
-  chatFrames.push({ shot: { ...shot("hangout", 4), typing: "Tuli" }, delay: 1800 });
-  await world.deliver(hello);
-  await chatsSettled();
-  chatFrames.push({ shot: shot("hangout", 4), delay: 3200 });
-  clock.advance(60_000);
-  const followUp = world.post(
-    "hangout",
-    alex,
-    { content: "omg yes!! can you grab my daily points while you're at it" },
-    { replyTo: world.latest("hangout").id },
-  );
-  chatFrames.push({ shot: { ...shot("hangout", 4), typing: "Tuli" }, delay: 1800 });
-  await world.deliver(followUp);
-  await chatsSettled();
-  chatFrames.push({ shot: shot("hangout", 4), delay: 4200 });
+  for (const [text, readingTime] of [
+    ["hiii I just joined, what's ASU about?", 4200],
+    ["omg yes!! can you grab my daily points while you're at it", 3600],
+    ["ok I'm kinda scared I won't know anyone there", 5000],
+  ] as const) {
+    const said = world.post("hangout", alex, { content: `<@${tuli.id}> ${text}` });
+    chatFrames.push({ shot: { ...shot("hangout", 4), typing: "Tuli" }, delay: 1800 });
+    await world.deliver(said);
+    await chatsSettled();
+    chatFrames.push({ shot: shot("hangout", 4), delay: readingTime });
+    clock.advance(60_000);
+  }
   animations.push({ name: "chat", frames: chatFrames });
   gemini.restore();
   delete process.env.GEMINI_API_KEY;

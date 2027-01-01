@@ -1,6 +1,6 @@
 // Things Tuli can look up or do while chatting, always for the person it's talking to.
 // Nothing here is staff-only, so a clever message can't talk Tuli into admin actions.
-import type { GuildMember } from "discord.js";
+import { ChannelType, PermissionFlagsBits, type GuildMember } from "discord.js";
 import { getTimezone } from "../../settings.js";
 import { friendlyDateTime, localDate, nextOccurrence, previousDate } from "../../time.js";
 import {
@@ -63,6 +63,10 @@ const DECLARATIONS: FunctionDeclaration[] = [
   {
     name: "todays_question",
     description: "The latest question of the day/week and how to answer it.",
+  },
+  {
+    name: "server_channels",
+    description: "The server's channels and what each is for, to point someone to the right place.",
   },
 ];
 
@@ -175,6 +179,22 @@ export function createTools(member: GuildMember): Tools {
         how_to_answer:
           question.kind === "open" ? "Reply in the question's thread" : "Click a button on the question post",
         channel: question.channel_id ? `<#${question.channel_id}>` : undefined,
+      };
+    },
+
+    server_channels() {
+      const visible = guild.channels.cache.filter(
+        (channel) =>
+          !channel.isThread() &&
+          channel.type !== ChannelType.GuildCategory &&
+          channel.permissionsFor(member).has(PermissionFlagsBits.ViewChannel),
+      );
+      return {
+        channels: visible.first(75).map((channel) => ({
+          link: `${channel}`,
+          name: channel.name,
+          about: ("topic" in channel && channel.topic) || undefined,
+        })),
       };
     },
   };

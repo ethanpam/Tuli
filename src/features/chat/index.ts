@@ -24,7 +24,9 @@ import { createTools } from "./tools.js";
 
 const COOLDOWN_MS = 5_000;
 const DAILY_LIMIT = 400;
-const HISTORY_LENGTH = 10;
+const REPLY_CHAIN = 10;
+const MEMORY_MESSAGES = 20;
+const MEMORY_MS = 6 * 60 * 60_000;
 const MAX_REPLY = 1_900;
 const KEY_URL = "https://aistudio.google.com/apikey";
 const MODELS_URL = "https://ai.google.dev/gemini-api/docs/models";
@@ -82,22 +84,39 @@ async function repliedChat(message: Message<true>): Promise<Message | null> {
   return replied && isChatMessage(replied, tuliId) ? replied : null;
 }
 
-/** The conversation so far, by following the chain of replies back from this message. */
+/**
+ * The conversation so far: the replies that led to this message, however old, and the latest
+ * chatting with Tuli in this channel. What people say to each other isn't Tuli's to remember.
+ */
 async function history(message: Message<true>): Promise<Content[]> {
   const tuliId = message.client.user.id;
-  const turns: Content[] = [];
-  let current: Message = message;
-  while (turns.length < HISTORY_LENGTH && current.reference?.messageId) {
-    const previous: Message | null = await current.fetchReference().catch(() => null);
+  const remembered = new Map<string, Message<true>>();
+  let current = message;
+  while (remembered.size < REPLY_CHAIN && current.reference?.messageId) {
+    const previous = await current.fetchReference().catch(() => null);
     if (!previous?.inGuild()) break;
-    const fromTuli = previous.author.id === tuliId;
-    const text = fromTuli
-      ? previous.content
-      : `${previous.member?.displayName ?? previous.author.displayName}: ${readableText(previous)}`;
-    if (text.trim()) turns.unshift({ role: fromTuli ? "model" : "user", parts: [{ text }] });
+    remembered.set(previous.id, previous);
     current = previous;
   }
-  return turns;
+
+  const nearby = await message.channel.messages.fetch({ before: message.id, limit: 100 }).catch(() => null);
+  const isChat = (m?: Message<true>) => !!m && isChatMessage(m, tuliId);
+  const chatting = nearby?.filter(
+    (m) =>
+      message.createdTimestamp - m.createdTimestamp < MEMORY_MS &&
+      (isChat(m) || mentionsTuli(m) || isChat(nearby.get(m.reference?.messageId ?? ""))),
+  );
+  for (const m of chatting?.first(MEMORY_MESSAGES) ?? []) remembered.set(m.id, m);
+
+  return [...remembered.values()]
+    .sort((a, b) => Number(BigInt(a.id) - BigInt(b.id))) // newer messages have higher ids
+    .flatMap((m): Content[] => {
+      const fromTuli = m.author.id === tuliId;
+      const text = fromTuli ? m.content : readableText(m);
+      if (!text.trim()) return [];
+      const name = m.member?.displayName ?? m.author.displayName;
+      return [{ role: fromTuli ? "model" : "user", parts: [{ text: fromTuli ? text : `${name}: ${text}` }] }];
+    });
 }
 
 /** Joins back-to-back turns from the same side, and makes sure the model sees a user turn first. */
@@ -139,19 +158,38 @@ export function systemPromptFor(member: GuildMember): string {
   });
 }
 
+const ACTION = /(?<!\*)\*[^*\n]+\*(?!\*)/g;
+
+/**
+ * Small models can't count how often they do something, so this points out the *actions* and uwus
+ * Tuli just used. It goes after the newest message, because that's what the model follows best.
+ */
+function avoidRepeating(turns: Content[]): Content[] {
+  const replies = turns.filter((turn) => turn.role === "model").map((turn) => turn.parts[0]?.text ?? "");
+  const lately = replies.slice(-2).join("\n");
+  const rest = [lately.match(ACTION) && "*actions*", /\buwu\b/i.test(lately) && "uwu"].filter(Boolean);
+  const done = lately.match(ACTION) ? [] : [...new Set(replies.join("\n").match(ACTION))];
+  const notes = [
+    rest.length && `No ${rest.join(" and no ")} this time, unless they ask for one.`,
+    done.length && `You've already done ${done.join(", ")}.`,
+  ].filter(Boolean);
+  return notes.length ? [{ role: "user", parts: [{ text: `(${notes.join(" ")})` }] }] : [];
+}
+
 /** Gets Tuli's reply to a member, given the conversation so far (ending with what they just said). */
 export async function reply(config: GeminiConfig, member: GuildMember, turns: Content[]): Promise<string> {
-  const text = await converse(config, systemPromptFor(member), tidyTurns(turns), createTools(member));
+  const conversation = tidyTurns([...turns, ...avoidRepeating(turns)]);
+  const text = await converse(config, systemPromptFor(member), conversation, createTools(member));
   return truncate(text.replace(/^\s*tuli\s*:\s*/i, ""), MAX_REPLY);
 }
 
 const FRIENDLY_ERRORS: Record<GeminiError["kind"], string> = {
-  "rate-limit": "my brain needs a sec 😵‍💫 too many people talking to me at once. try again in a minute?",
-  unavailable: "ugh, I'm having trouble thinking right now. try me again in a bit?",
-  blocked: "hmm, I'd rather not go there. ask me something else?",
-  auth: "I can't chat right now. the officers need to check my settings!",
-  model: "I can't chat right now. the officers need to check my settings!",
-  other: "sorry, I lost my train of thought. can you say that again?",
+  "rate-limit": "eep, too many people are talking to me at once and i only have two ears. try again in a minute?",
+  unavailable: "my head's all foggy and i can't think. try me again in a bit?",
+  blocked: "*hides behind ears* can we talk about something else? like snacks?",
+  auth: "i can't chat right now! can you ask an officer to check my settings?",
+  model: "i can't chat right now! can you ask an officer to check my settings?",
+  other: "waa, i lost my train of thought. can you say that again?",
 };
 
 /** Problems that won't go away until staff do something, and what to tell them. */
@@ -201,7 +239,7 @@ async function handleChat(message: Message<true>): Promise<void> {
     if (mentioned)
       await message
         .reply({
-          content: `come find me in <#${getSetting(message.guildId, "aiChannelId")}> and we can chat! 🐰`,
+          content: `psst, come find me in <#${getSetting(message.guildId, "aiChannelId")}> and we can chat! 🐰`,
           ...quietly,
         })
         .catch(() => {});
@@ -214,7 +252,9 @@ async function handleChat(message: Message<true>): Promise<void> {
     return;
   }
   if (usedToday(message.guildId) >= DAILY_LIMIT) {
-    await message.reply({ content: "I'm all talked out for today 😴 catch me tomorrow!", ...quietly }).catch(() => {});
+    await message
+      .reply({ content: "*flops over* i'm all talked out for today. come find me tomorrow!", ...quietly })
+      .catch(() => {});
     return;
   }
   cooldowns.set(who, Date.now());
@@ -276,7 +316,7 @@ const aiAdmin: AdminGroup = {
       .addSubcommand((sub) =>
         sub
           .setName("enable")
-          .setDescription("Let members chat with Tuli by mentioning it")
+          .setDescription("Let members chat with Tuli by mentioning her")
           .addChannelOption((o) =>
             o
               .setName("channel")
@@ -325,7 +365,7 @@ const aiAdmin: AdminGroup = {
               name: "Personality",
               value: personality
                 ? `Custom: ${truncate(personality.split("\n")[0] ?? "", 150)}`
-                : "The default (casual, friendly bunny)",
+                : "The default (a very expressive little moon bunny)",
             },
             {
               name: "Privacy",
@@ -349,7 +389,7 @@ const aiAdmin: AdminGroup = {
         await replyNotice(
           interaction,
           "success",
-          `Chatting is on${channel ? ` in ${channel}` : " everywhere"}. Members mention Tuli to talk, and reply to keep going.${tip}\n` +
+          `Chatting is on${channel ? ` in ${channel}` : " everywhere"}. Members mention Tuli to talk, and she remembers the conversation.${tip}\n` +
             "-# Heads up: with a free Gemini key, Google may use what people say to Tuli to improve its products. Let your members know.",
         );
         return;
@@ -383,7 +423,7 @@ const aiAdmin: AdminGroup = {
             "How Tuli talks",
             "Clear it all out to go back to the default.",
             getSetting(guildId, "aiPersonality") ?? DEFAULT_PERSONALITY,
-            "Describe who Tuli is and how it talks",
+            "Describe who Tuli is and how she talks",
           ),
         );
         return;
@@ -448,7 +488,7 @@ const modals: ModalHandler[] = [
         "success",
         custom
           ? "Tuli's personality is updated. Try it with `/admin ai test`."
-          : "Tuli is back to its default personality.",
+          : "Tuli is back to her default personality.",
       );
     },
   },
