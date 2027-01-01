@@ -1,0 +1,22 @@
+name: Something's broken
+description: Tuli did something wrong, or didn't do something it should have
+labels: [bug]
+body:
+  - type: textarea
+    attributes:
+      label: What happened?
+      description: Include what you expected instead. Screenshots help. Hide other people's names and messages, and never post a bot token.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: How can someone make it happen again?
+      placeholder: |
+        1. Type /shop
+        2. Click Buy
+        3. ...
+  - type: textarea
+    attributes:
+      label: Anything in the terminal?
+      description: Only if you run your own copy of Tuli. Paste any error, and check it for tokens first.
+      render: text
