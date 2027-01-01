@@ -1,14 +1,15 @@
 {
   "name": "tuli",
   "description": "Community Discord bot",
+  "license": "MIT",
   "scripts": {
     "dev": "tsx watch --env-file-if-exists=.env --disable-warning=ExperimentalWarning src/index.ts",
     "start": "tsx --env-file-if-exists=.env --disable-warning=ExperimentalWarning src/index.ts",
     "typecheck": "tsc --noEmit",
-    "test": "DATABASE_PATH=:memory: tsx --disable-warning=ExperimentalWarning --test test/*.test.ts",
+    "test": "tsx --import ./test/support/memory-db.ts --disable-warning=ExperimentalWarning --test test/*.test.ts",
     "check": "npm run typecheck && npm test && prettier --check src test docs/tools",
     "format": "prettier --write src test docs/tools",
-    "docs:images": "DATABASE_PATH=:memory: tsx --disable-warning=ExperimentalWarning docs/tools/render.ts"
+    "docs:images": "tsx --import ./test/support/memory-db.ts --disable-warning=ExperimentalWarning docs/tools/render.ts"
   },
   "repository": {
     "type": "git",
@@ -31,7 +32,7 @@
     "typescript": "^7.0.2"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=22.13"
   },
   "private": true
 }
